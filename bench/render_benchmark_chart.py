@@ -148,8 +148,8 @@ def main():
     tok_ratio = round(ov_py["avg_cumulative_tokens"] / max(1.0, ov_bd["avg_cumulative_tokens"]), 1)
 
     kpis = [
-        ("COLD-START SPEEDUP", f"{hr['speedup_vs_blender']:.1f}×", f"{t2['bonedry_native']['median_ms']:.1f} ms vs {t2['blender_bpy']['median_ms']:.0f} ms (Blender)", SIG_MINT),
-        ("PEAK MEMORY RSS", f"{hr['memory_reduction_vs_blender']:.1f}×", f"{t2['bonedry_native']['peak_rss_mb']:.1f} MB vs {t2['blender_bpy']['peak_rss_mb']:.0f} MB (Blender)", SIG_MINT),
+        ("COLD-START (+CCD)", f"{hr['speedup_vs_blender']:.1f}×", f"{t2['bonedry_native']['median_ms']:.1f} ms vs {t2['blender_bpy']['median_ms']:.0f} ms · {t2['bonedry_native']['peak_rss_mb']:.1f} MB RSS", SIG_MINT),
+        ("BLIND PASS@1", f"{ov_py['pass_at_1_pct']:.0f}% → {ov_bd['pass_at_1_pct']:.0f}%", f"BoneDry {ov_bd['pass_at_1_count']}/12 vs Py {ov_py['pass_at_1_count']}/12 · pro 100%", SIG_MINT),
         ("CUMULATIVE TOKENS", f"{tok_ratio:.1f}× LESS", f"{int(round(ov_bd['avg_cumulative_tokens'])):,} vs {int(round(ov_py['avg_cumulative_tokens'])):,} o200k_base", SIG_AMBER),
         ("SMALL-MODEL PASS@3", f"{int(fl_py['pass_at_3_pct'])}% → {int(fl_bd['pass_at_3_pct'])}%", f"flash_lite: {fl_py['pass_at_3_count']}/4 Py vs {fl_bd['pass_at_3_count']}/4 BoneDry", SIG_MINT),
     ]
@@ -171,9 +171,9 @@ def main():
     draw_panel(img, (right_x0, p_top, right_x1, p_bot), fill=SURFACE_1, outline=BORDER, ticks=True)
     d = ImageDraw.Draw(img)
 
-    # === LEFT PANEL: Blind LLM Ablation (Pass@3 by Model Tier + Token Efficiency) ===
-    text_l(d, left_x0 + 28, p_top + 26, "BLIND MULTI-MODEL ABLATION  ·  PASS@3 (UP TO 3 TURNS)", font("SemiBold", 15), TEXT_HI)
-    text_l(d, left_x0 + 28, p_top + 52, "Zero pretraining exposure to BoneDry-Pipe · BoneDry runs under --strict", font("Regular", 13.5), TEXT_DIM)
+    # === LEFT PANEL: Blind LLM Ablation (Pass@1 + Pass@3 by Model Tier + Token Efficiency) ===
+    text_l(d, left_x0 + 28, p_top + 26, "BLIND MULTI-MODEL ABLATION  ·  PASS@1 & PASS@3", font("SemiBold", 15), TEXT_HI)
+    text_l(d, left_x0 + 28, p_top + 52, "Solid = Pass@1  ·  Tinted = Turns 2–3  ·  Zero pretraining to BoneDry-Pipe (--strict)", font("Regular", 13), TEXT_DIM)
 
     # Legend top-right of left panel
     lx_leg = left_x1 - 298
@@ -192,33 +192,58 @@ def main():
         text_r(d, c_x0 - 12, yy - 8, f"{pct}%", font("Regular", 12.5), TEXT_DIM)
 
     groups = [
-        ("flash_lite", llm["summary"]["by_model"]["flash_lite"]["python_blender"]["pass_at_3_pct"],
-         llm["summary"]["by_model"]["flash_lite"]["bonedry"]["pass_at_3_pct"]),
-        ("flash", llm["summary"]["by_model"]["flash"]["python_blender"]["pass_at_3_pct"],
-         llm["summary"]["by_model"]["flash"]["bonedry"]["pass_at_3_pct"]),
-        ("pro", llm["summary"]["by_model"]["pro"]["python_blender"]["pass_at_3_pct"],
-         llm["summary"]["by_model"]["pro"]["bonedry"]["pass_at_3_pct"]),
-        ("OVERALL", ov_py["pass_at_3_pct"], ov_bd["pass_at_3_pct"]),
+        (
+            "flash_lite",
+            llm["summary"]["by_model"]["flash_lite"]["python_blender"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["flash_lite"]["python_blender"]["pass_at_3_pct"],
+            llm["summary"]["by_model"]["flash_lite"]["bonedry"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["flash_lite"]["bonedry"]["pass_at_3_pct"],
+        ),
+        (
+            "flash",
+            llm["summary"]["by_model"]["flash"]["python_blender"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["flash"]["python_blender"]["pass_at_3_pct"],
+            llm["summary"]["by_model"]["flash"]["bonedry"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["flash"]["bonedry"]["pass_at_3_pct"],
+        ),
+        (
+            "pro",
+            llm["summary"]["by_model"]["pro"]["python_blender"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["pro"]["python_blender"]["pass_at_3_pct"],
+            llm["summary"]["by_model"]["pro"]["bonedry"]["pass_at_1_pct"],
+            llm["summary"]["by_model"]["pro"]["bonedry"]["pass_at_3_pct"],
+        ),
+        ("OVERALL", ov_py["pass_at_1_pct"], ov_py["pass_at_3_pct"], ov_bd["pass_at_1_pct"], ov_bd["pass_at_3_pct"]),
     ]
     n_g = len(groups)
     slot_w = (c_x1 - c_x0) / n_g
     bar_w = 54
     gap = 14
-    for idx, (name, v_py, v_bd) in enumerate(groups):
+    for idx, (name, py1, py3, bd1, bd3) in enumerate(groups):
         cx = c_x0 + (idx + 0.5) * slot_w
-        # Divider before OVERALL
         if idx == 3:
             sx_div = c_x0 + idx * slot_w
             d.line([(s(sx_div), s(c_y0 - 8)), (s(sx_div), s(c_y1 + 26))], fill=(*BORDER_HI, 170), width=SS)
 
-        for bi, (val, col, txt_col) in enumerate([(v_py, BAR_MUTED, TEXT_MID), (v_bd, SIG_MINT, SIG_MINT)]):
+        bar_specs = [
+            (py1, py3, (112, 118, 130), (58, 62, 70), TEXT_MID),
+            (bd1, bd3, SIG_MINT, (48, 114, 68), SIG_MINT),
+        ]
+        for bi, (v1, v3, col1, col3, txt_col) in enumerate(bar_specs):
             bx0 = cx - bar_w - gap / 2.0 if bi == 0 else cx + gap / 2.0
             bx1 = bx0 + bar_w
-            bh = max(4.0, (c_y1 - c_y0) * (val / 100.0)) if val > 0 else 4.0
-            by0 = c_y1 - bh
-            d.rounded_rectangle([s(bx0), s(by0), s(bx1), s(c_y1)], radius=s(4), fill=(*col, 255))
-            lbl = f"{val:.0f}%" if abs(val - round(val)) < 0.05 else f"{val:.1f}%"
-            text_c(d, (bx0 + bx1) / 2.0, by0 - 24, lbl, font("Bold", 14), txt_col if val > 0 else TEXT_DIM)
+            bh3 = max(4.0, (c_y1 - c_y0) * (v3 / 100.0)) if v3 > 0 else 4.0
+            by3 = c_y1 - bh3
+            d.rounded_rectangle([s(bx0), s(by3), s(bx1), s(c_y1)], radius=s(4), fill=(*col3, 255))
+            if v1 > 0:
+                bh1 = (c_y1 - c_y0) * (v1 / 100.0)
+                by1 = c_y1 - bh1
+                d.rounded_rectangle([s(bx0), s(by1), s(bx1), s(c_y1)], radius=s(4), fill=(*col1, 255))
+            lbl3 = f"{v3:.0f}%" if abs(v3 - round(v3)) < 0.05 else f"{v3:.1f}%"
+            text_c(d, (bx0 + bx1) / 2.0, by3 - 24, lbl3, font("Bold", 14), txt_col if v3 > 0 else TEXT_DIM)
+            if v1 > 0 and v1 < v3 - 1.0:
+                lbl1 = f"{v1:.0f}%" if abs(v1 - round(v1)) < 0.05 else f"{v1:.1f}%"
+                text_c(d, (bx0 + bx1) / 2.0, c_y1 - (c_y1 - c_y0) * (v1 / 100.0) + 7, lbl1, font("Bold", 11.5), (10, 12, 14) if bi == 1 else TEXT_HI)
         text_c(d, cx, c_y1 + 16, name, font("SemiBold", 14.5 if idx == 3 else 14), TEXT_HI if idx == 3 else TEXT_MID)
 
     # Bottom sub-section inside Left Panel: Code Footprint & Token Cost Comparison

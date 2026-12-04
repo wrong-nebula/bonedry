@@ -7,15 +7,15 @@
   },
   "footprint": {
     "blender_app_mb": 952.69,
-    "bonedry_native_mb": 1.02,
-    "bonedry_wasm_kb": 860.3
+    "bonedry_native_mb": 1.03,
+    "bonedry_wasm_kb": 864.7
   },
   "t2_head_to_head": {
     "bonedry_native": {
-      "median_ms": 14.86,
-      "min_ms": 14.06,
-      "max_ms": 19.45,
-      "peak_rss_mb": 3.5,
+      "median_ms": 20.8,
+      "min_ms": 15.27,
+      "max_ms": 248.8,
+      "peak_rss_mb": 3.41,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -32,10 +32,10 @@
       }
     },
     "bonedry_wasm": {
-      "median_ms": 59.27,
-      "min_ms": 55.64,
-      "max_ms": 61.14,
-      "peak_rss_mb": 57.22,
+      "median_ms": 58.78,
+      "min_ms": 57.89,
+      "max_ms": 59.95,
+      "peak_rss_mb": 56.84,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -52,10 +52,10 @@
       }
     },
     "python_trimesh_scipy": {
-      "median_ms": 575.32,
-      "min_ms": 559.13,
-      "max_ms": 595.94,
-      "peak_rss_mb": 96.83,
+      "median_ms": 535.82,
+      "min_ms": 532.5,
+      "max_ms": 590.64,
+      "peak_rss_mb": 95.83,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -72,10 +72,10 @@
       }
     },
     "blender_bpy": {
-      "median_ms": 897.56,
-      "min_ms": 835.09,
-      "max_ms": 924.7,
-      "peak_rss_mb": 238.83,
+      "median_ms": 824.35,
+      "min_ms": 820.72,
+      "max_ms": 1442.22,
+      "peak_rss_mb": 235.89,
       "runs": 3,
       "oracle": {
         "pass": true,
@@ -94,10 +94,10 @@
   },
   "bonedry_suite": {
     "T1_four_bar": {
-      "median_ms": 13.67,
-      "min_ms": 12.57,
-      "max_ms": 14.16,
-      "peak_rss_mb": 2.52,
+      "median_ms": 12.51,
+      "min_ms": 12.06,
+      "max_ms": 13.66,
+      "peak_rss_mb": 2.58,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -112,10 +112,10 @@
       }
     },
     "T2_forma_gearbox": {
-      "median_ms": 16.14,
-      "min_ms": 15.39,
-      "max_ms": 17.26,
-      "peak_rss_mb": 3.64,
+      "median_ms": 14.53,
+      "min_ms": 14.2,
+      "max_ms": 15.05,
+      "peak_rss_mb": 3.69,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -132,10 +132,10 @@
       }
     },
     "T3_ik_robot_arm": {
-      "median_ms": 14.94,
-      "min_ms": 9.07,
-      "max_ms": 16.28,
-      "peak_rss_mb": 2.7,
+      "median_ms": 6.69,
+      "min_ms": 6.2,
+      "max_ms": 7.24,
+      "peak_rss_mb": 2.33,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -152,10 +152,10 @@
       }
     },
     "T4_swept_ccd": {
-      "median_ms": 10.26,
-      "min_ms": 8.89,
-      "max_ms": 11.83,
-      "peak_rss_mb": 2.36,
+      "median_ms": 7.92,
+      "min_ms": 7.73,
+      "max_ms": 8.47,
+      "peak_rss_mb": 2.42,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -168,10 +168,10 @@
       }
     },
     "T5_biped_gvb_walk": {
-      "median_ms": 47.24,
-      "min_ms": 40.93,
-      "max_ms": 51.81,
-      "peak_rss_mb": 5.05,
+      "median_ms": 40.99,
+      "min_ms": 40.61,
+      "max_ms": 41.7,
+      "peak_rss_mb": 5.2,
       "runs": 5,
       "oracle": {
         "pass": true,
@@ -216,18 +216,18 @@
   },
   "token_budgets": {
     "tokenizer": "o200k_base",
-    "bonedry_spec_tokens": 907,
+    "bonedry_spec_tokens": 1118,
     "bonedry_gbnf_tokens": 337,
     "bonedry_mcp_tools_list_tokens": 283,
-    "t2_bonedry_script_tokens": 252,
+    "t2_bonedry_script_tokens": 230,
     "t2_blender_script_tokens": 964,
     "t2_python_script_tokens": 1552
   },
   "headline_ratios": {
-    "speedup_vs_blender": 60.4,
-    "speedup_vs_python": 38.7,
-    "memory_reduction_vs_blender": 68.2,
-    "memory_reduction_vs_python": 27.7,
-    "binary_reduction_vs_blender": 934.0
+    "speedup_vs_blender": 39.6,
+    "speedup_vs_python": 25.8,
+    "memory_reduction_vs_blender": 69.2,
+    "memory_reduction_vs_python": 28.1,
+    "binary_reduction_vs_blender": 924.9
   }
 }

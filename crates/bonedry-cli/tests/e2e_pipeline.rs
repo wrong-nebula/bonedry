@@ -148,3 +148,50 @@ export(rig, clip, out=["collision_8f.png"])
 
     let _ = fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn ablation_ergonomics_world_loop_connect_and_auto_continuous_gear() {
+    let mut engine = BoneDryEngine::new();
+
+    // 1. World-pin loop_connect(..., at=(0.24, 0, 0.24)) + auto-continuous 0->360 spin + strict lint
+    let four_bar = r#"
+asm = assembly()
+  | part_box("ground", size=(0.30, 0.04, 0.04), at=(0.12, 0, 0.02))
+  | part_box("crank", size=(0.025, 0.025, 0.10), at=(0, 0, 0.09))
+  | part_box("rocker", size=(0.025, 0.025, 0.20), at=(0.24, 0, 0.14))
+  | part_box("coupler", size=(0.26, 0.025, 0.025), at=(0.12, 0, 0.19), rot=(0, -22.62, 0))
+rig = asm
+  | rig_from_parts(root="ground", name="fb_world_pin")
+  | joint("j_crank", parent="ground", child="crank", type="hinge", anchor=(0, 0, 0.04), axis=(0, 1, 0))
+  | joint("j_coupler", parent="crank", child="coupler", type="hinge", anchor=(0, 0, 0.14), axis=(0, 1, 0))
+  | joint("j_rocker", parent="ground", child="rocker", type="hinge", anchor=(0.24, 0, 0.04), axis=(0, 1, 0))
+  | loop_connect("pin_c", a="coupler", b="rocker", at=(0.24, 0, 0.24))
+clip = rig
+  | animate("cycle", duration=2.0, fps=30, loop=true)
+  | actuate("j_crank", from=0, to=360)
+  | lint(swept_collision=false)
+"#;
+    let res = engine
+        .eval_script(four_bar, true, &[], None)
+        .expect("world-pin loop_connect + auto-continuous 4-bar should pass --strict");
+    assert!(res.lint.is_none(), "expected 0-token clean lint, got {:?}", res.lint);
+
+    // 2. Gear-coupled meshing gears + animate by rig.name must pass --strict WITHOUT disabling swept_collision!
+    let gearbox = r#"
+asm = assembly()
+  | part_box("base", size=(0.20, 0.12, 0.02), at=(0.04, 0, 0.01))
+  | part_gear("drive_gear", teeth=24, module=0.004, thickness=0.02, at=(0, 0, 0.03))
+  | part_gear("pinion_gear", teeth=12, module=0.004, thickness=0.02, at=(0.072, 0, 0.03))
+rig = asm
+  | rig_from_parts(root="base", name="mesh_gb")
+  | joint("j_drive", parent="base", child="drive_gear", type="hinge", anchor=(0, 0, 0.03), axis=(0, 0, 1))
+  | joint("j_pinion", parent="base", child="pinion_gear", type="hinge", anchor=(0.072, 0, 0.03), axis=(0, 0, 1))
+  | gear_couple("g", master="j_drive", slave="j_pinion", ratio=-2.0)
+clip = animate("mesh_gb", duration=2.0, fps=30, loop=true)
+  | actuate("j_drive", from=0, to=360, ease="linear")
+"#;
+    let res2 = engine
+        .eval_script(gearbox, true, &[], None)
+        .expect("gear_couple + animate by rig name should pass --strict with swept_collision=true");
+    assert!(res2.lint.is_none(), "expected 0-token clean lint, got {:?}", res2.lint);
+}

@@ -19,8 +19,8 @@ pub fn compute_savitzky_golay_ldlj(times: &[f64], positions: &[Vec3]) -> Option<
     for i in 1..n {
         path_len += (positions[i] - positions[i - 1]).length();
     }
-    if path_len < 1e-5 {
-        return None; // Static link
+    if path_len < 1e-3 {
+        return None; // Static or pure in-place rotating link (< 1 mm total CoM travel)
     }
 
     let h3 = h * h * h;

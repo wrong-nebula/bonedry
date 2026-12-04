@@ -1,12 +1,16 @@
 use crate::math::Vec3;
 
-/// ~500-token BoneDry-Pipe language reference (printed by `bonedry spec`).
+/// ~950-token BoneDry-Pipe language reference (printed by `bonedry spec`).
 pub const SPEC_REFERENCE: &str = r#"# BoneDry-Pipe DSL Reference (Z-up, meters, degrees)
 Syntax: `name = expr | op | op` (multi-line `|`, math `+ - * / sin cos sqrt abs pi`).
+3-stage pipeline:
+  asm  = load("-") | ...                    // or assembly() | part_box(...) | ...
+  rig  = asm | rig_from_parts(root="base", name="r") | joint(...) | ...
+  clip = rig | animate(name="c", duration=2.0, fps=30, loop=true) | actuate(...) | lint(...)
 
 Sources:
   units("m" | "mm")
-  load("path.glb")
+  load("path.glb")                          // or load("-") when CLI --in <mesh.glb> is passed
   assembly()
     | part_box("name", size=(sx,sy,sz), at=(x,y,z), rot=(rx,ry,rz), color=(r,g,b))
     | part_cyl("name", r=R, h=H, axis=x|y|z, segs=32, at=(x,y,z), color=(r,g,b))
@@ -14,8 +18,8 @@ Sources:
     | part_capsule("name", r=R, len=L, axis=x|y|z, at=(x,y,z), color=(r,g,b))
     | part_biped("name")
 
-Rigging (MJCF-superset + Organic Skeletal):
-  rig_from_parts(root="name", name="rig")
+Rigging (MJCF-superset + Organic Skeletal; pipe from `asm` into `rig_from_parts`):
+  rig_from_parts(root="name", name="rig", density=2700)
   skeleton(name="rig") | bone("name", parent="p", head=(x,y,z), tail=(x,y,z), tag="leg_L")
   biped_rig(name="hero")                    // standard tagged biped skeleton + proxy mesh
   tree_rig(name="oak")                      // rootcause-contract botanical tree skeleton + proxy mesh
@@ -23,18 +27,21 @@ Rigging (MJCF-superset + Organic Skeletal):
   bake_twist_bones(limb="forearm_L", count=2)
   joint("name", parent="a", child="b", type="hinge"|"slider"|"ball"|"fixed",
         anchor=(x,y,z), axis=(ax,ay,az), range=(lo,hi), damping=0.5, max_torque=T)
-  loop_connect("name", a="link_a", anchor_a=(x,y,z), b="link_b", anchor_b=(x,y,z))
-  piston("name", base="a", base_anchor=(x,y,z), target="b", target_anchor=(x,y,z),
-         stroke=(lo,hi))
+        // anchor & axis are in WORLD coordinates at rest pose
+  loop_connect("name", a="link_a", b="link_b", at=(x,y,z))
+        // `at=(x,y,z)` is WORLD pin at rest pose; or pass link-local anchor_a=(...) & anchor_b=(...)
+  piston("name", base="a", base_anchor=(x,y,z), target="b", target_anchor=(x,y,z), stroke=(lo,hi))
   gear_couple("name", master="j1", slave="j2", ratio=-2.0)
   tendon("name", via=[("link", (x,y,z)), ...], stiffness=500)
   contact_exclude("a", "b")
   auto_inertia(density=2700)
 
-Motion & Lint:
-  animate(rig, duration=2.4, fps=60, loop=true, name="clip")
-  actuate("joint", from=0, to=90, ease="cubic"|"linear"|"smoothstep", cyclic=true)
+Motion & Lint (pipe from `rig` into `animate(...)`):
+  animate(name="clip", duration=2.0, fps=30, loop=true)
+  actuate("joint", from=0, to=90, ease="cubic"|"linear"|"smoothstep", cyclic=true|false, continuous=true|false)
+        // continuous=true: seamless constant-velocity 0->360 spin; cyclic=true: ping-pong; cyclic=false: one-way
   ik_track("link", tip=(x,y,z), path=[(x,y,z), ...], solver="sdls"|"2bone"|"fabrik", posture_weight=0.05)
+        // tip=(x,y,z) is LINK-LOCAL offset from link center; path points are WORLD coordinates
   walk_cycle(stride=0.9, speed=1.2, step_height=0.11, lean=0.10, bounce=0.035)
   wind_sway(dir=(1,0,0), speed=6.0, gust_hz=1.0, stiffness=1.0)
   secondary_chain(bones=["tail_1","tail_2"], halflife=0.08)
