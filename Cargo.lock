@@ -26,6 +26,7 @@ dependencies = [
  "bonedry-godot",
  "bonedry-lint",
  "bonedry-motion",
+ "bonedry-puffer",
  "bonedry-render",
  "bonedry-robotics",
  "bonedry-solve",
@@ -82,6 +83,15 @@ dependencies = [
  "bonedry-lint",
  "bonedry-solve",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bonedry-puffer"
+version = "0.1.0"
+dependencies = [
+ "bonedry-core",
+ "bonedry-motion",
 ]
 
 [[package]]
@@ -90,6 +100,7 @@ version = "0.1.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
+ "bonedry-motion",
  "miniz_oxide",
 ]
 

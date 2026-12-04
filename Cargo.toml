@@ -11,6 +11,7 @@ members = [
     "crates/bonedry-cli",
     "crates/bonedry-wasm",
     "addons/bonedry-robotics",
+    "addons/bonedry-puffer",
     "addons/bonedry-usd",
     "addons/bonedry-ue",
     "addons/bonedry-godot",
@@ -36,6 +37,7 @@ bonedry-lint = { path = "crates/bonedry-lint" }
 bonedry-render = { path = "crates/bonedry-render" }
 bonedry-export = { path = "crates/bonedry-export" }
 bonedry-robotics = { path = "addons/bonedry-robotics" }
+bonedry-puffer = { path = "addons/bonedry-puffer" }
 bonedry-usd = { path = "addons/bonedry-usd" }
 bonedry-ue = { path = "addons/bonedry-ue" }
 bonedry-godot = { path = "addons/bonedry-godot" }

@@ -11,11 +11,13 @@ use bonedry_core::{
 use bonedry_export::{import_glb_bytes, AddonRegistry};
 use bonedry_lint::{lint_rig_and_clip, LintConfig};
 use bonedry_motion::{
-    apply_secondary_chain, generate_actuate, generate_explode, generate_ik_track,
-    generate_turntable, generate_walk_cycle, generate_wind_sway, smooth_clip_spring,
-    transition_inertial_quintic, ActuateTarget, EaseMode, ExplodeAxis, IkTrackSpec,
+    apply_secondary_chain, build_humanoid_balance_rig, generate_actuate, generate_explode,
+    generate_ik_track, generate_turntable, generate_walk_cycle, generate_wind_sway,
+    rollout_balance_policy, smooth_clip_spring, transition_inertial_quintic, ActuateTarget,
+    BalanceEpisodeTelemetry, EaseMode, ExplodeAxis, IkTrackSpec, PolicyMlp, ShoveEvent,
     StrideWheelConfig, WindSwayConfig,
 };
+use bonedry_render::render_balance_telemetry_sheet_png;
 use bonedry_solve::{SdlsConfig, XpbdConfig};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -81,6 +83,7 @@ pub struct BoneDryEngine {
     pub store: TxStore,
     pub registry: AddonRegistry,
     pub last_lint: Option<LintReport>,
+    pub last_balance_telemetry: Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
     /// Virtual mounted input files (e.g. `forma` `.glb` bytes mounted by WASM host or tests).
     pub virtual_inputs: BTreeMap<String, Vec<u8>>,
     /// When true (WASM mode), exports are captured in `captured_outputs` instead of calling `std::fs::write`.
@@ -102,6 +105,10 @@ impl BoneDryEngine {
         {
             registry.register_addon(&bonedry_robotics::RoboticsAddon);
         }
+        #[cfg(feature = "puffer")]
+        {
+            registry.register_addon(&bonedry_puffer::PufferAddon);
+        }
         #[cfg(feature = "usd")]
         {
             registry.register_addon(&bonedry_usd::UsdAddon);
@@ -122,6 +129,7 @@ impl BoneDryEngine {
             store: TxStore::new(),
             registry,
             last_lint: None,
+            last_balance_telemetry: None,
             virtual_inputs: BTreeMap::new(),
             memory_only: cfg!(target_arch = "wasm32"),
             captured_outputs: Vec::new(),
@@ -220,6 +228,7 @@ impl BoneDryEngine {
         let mut pending_artifacts: Vec<ExportArtifact> = Vec::new();
         let mut lint_cfg = LintConfig::default();
         let mut units_scale = self.store.current.units_scale;
+        let mut balance_tel: Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)> = None;
 
         for stmt in &prog.stmts {
             match stmt {
@@ -230,6 +239,7 @@ impl BoneDryEngine {
                         &mut units_scale,
                         &mut lint_cfg,
                         &mut pending_artifacts,
+                        &mut balance_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
@@ -243,12 +253,16 @@ impl BoneDryEngine {
                         &mut units_scale,
                         &mut lint_cfg,
                         &mut pending_artifacts,
+                        &mut balance_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
                     self.commit_val("_last", &val, units_scale);
                 }
             }
+        }
+        if balance_tel.is_some() {
+            self.last_balance_telemetry = balance_tel;
         }
 
         for art in pending_artifacts {
@@ -347,6 +361,19 @@ impl BoneDryEngine {
                 Some(bd) if p.is_relative() => bd.join(p),
                 _ => p.clone(),
             };
+            if full.to_string_lossy().ends_with(".telemetry.png") {
+                if let (Some(c), Some((primary_tel, scenarios))) =
+                    (clip.as_deref(), self.last_balance_telemetry.as_ref())
+                {
+                    let bytes = render_balance_telemetry_sheet_png(&rig, c, primary_tel, scenarios);
+                    all_arts.push(ExportArtifact {
+                        path: full,
+                        bytes,
+                        mime: "image/png".to_string(),
+                    });
+                    continue;
+                }
+            }
             let ctx = ExportContext {
                 rig: &rig,
                 clip: clip.as_deref(),
@@ -501,6 +528,7 @@ impl BoneDryEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn eval_pipe(
         &self,
         pipe: &PipeExpr,
@@ -508,6 +536,7 @@ impl BoneDryEngine {
         units_scale: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
+        balance_tel: &mut Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
         let mut cur = RuntimeVal::Unit;
@@ -519,7 +548,16 @@ impl BoneDryEngine {
                     .ok_or_else(|| format!("undefined variable '{}'", stage.name))?;
                 continue;
             }
-            cur = self.eval_call(stage, cur, env, units_scale, lint_cfg, pending_artifacts, base_dir)?;
+            cur = self.eval_call(
+                stage,
+                cur,
+                env,
+                units_scale,
+                lint_cfg,
+                pending_artifacts,
+                balance_tel,
+                base_dir,
+            )?;
         }
         Ok(cur)
     }
@@ -533,6 +571,7 @@ impl BoneDryEngine {
         units_scale: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
+        balance_tel: &mut Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
         let sc = *units_scale;
@@ -792,6 +831,13 @@ impl BoneDryEngine {
                     .transpose()?;
                 rig.add_bone_world(bname, parent, head, tail, tag);
                 Ok(RuntimeVal::Rig(rig))
+            }
+            "humanoid_balance_rig" => {
+                let name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("balance_walker");
+                Ok(RuntimeVal::Rig(build_humanoid_balance_rig(name)))
             }
             "biped_rig" => {
                 let name = get_pos_or_kw(&call.args, 0, "name")
@@ -1409,6 +1455,82 @@ impl BoneDryEngine {
                     duration,
                     fps,
                     looped,
+                    actuates: Vec::new(),
+                    clip: Some(clip),
+                    lint_cfg: lc,
+                })
+            }
+            "policy_rollout" => {
+                let RuntimeVal::ClipBuilder { rig, name, fps, lint_cfg: lc, .. } = input else {
+                    return Err("policy_rollout() must follow animate()".into());
+                };
+                let pol_path = get_pos_or_kw(&call.args, 0, "policy")
+                    .ok_or("policy_rollout() requires policy=\"path.bdpol.json\"")?
+                    .as_str()?;
+                let raw = self.read_input_bytes(pol_path, base_dir)?;
+                let pol_str = std::str::from_utf8(&raw)
+                    .map_err(|e| format!("policy file is not valid UTF-8: {e}"))?;
+                let policy = PolicyMlp::from_json_str(pol_str)?;
+
+                let seed = get_kw(&call.args, "seed")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(42.0) as u64;
+                let shove_scale = get_kw(&call.args, "shove_scale")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.65);
+                let label = get_kw(&call.args, "label")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("4 Hits");
+
+                // Primary 4-hit shove schedule (deterministic)
+                let shoves_4 = vec![
+                    ShoveEvent { time_s: 1.10, dv_xy: [1.55 * shove_scale / 0.65, 0.35 * shove_scale / 0.65], strength: shove_scale },
+                    ShoveEvent { time_s: 3.10, dv_xy: [-1.45 * shove_scale / 0.65, 0.65 * shove_scale / 0.65], strength: shove_scale },
+                    ShoveEvent { time_s: 4.53, dv_xy: [1.30 * shove_scale / 0.65, -0.95 * shove_scale / 0.65], strength: shove_scale },
+                    ShoveEvent { time_s: 6.10, dv_xy: [-1.25 * shove_scale / 0.65, -0.85 * shove_scale / 0.65], strength: shove_scale },
+                ];
+                let (clip, primary_tel) =
+                    rollout_balance_policy(&rig, &policy, label, seed, shove_scale, Some(shoves_4));
+
+                // 3 additional diagnostic scenarios for the bottom-row trajectory comparison strip
+                let shoves_5 = vec![
+                    ShoveEvent { time_s: 0.95, dv_xy: [1.35, 0.70], strength: 0.65 },
+                    ShoveEvent { time_s: 2.30, dv_xy: [0.85, 1.35], strength: 0.65 },
+                    ShoveEvent { time_s: 3.65, dv_xy: [-1.20, 0.95], strength: 0.65 },
+                    ShoveEvent { time_s: 5.00, dv_xy: [1.45, 0.40], strength: 0.65 },
+                    ShoveEvent { time_s: 6.35, dv_xy: [-0.90, 1.25], strength: 0.65 },
+                ];
+                let shoves_fall = vec![
+                    ShoveEvent { time_s: 1.00, dv_xy: [1.75, 0.40], strength: 0.80 },
+                    ShoveEvent { time_s: 2.45, dv_xy: [1.85, -0.60], strength: 0.85 },
+                    ShoveEvent { time_s: 3.90, dv_xy: [-2.10, 0.95], strength: 0.95 },
+                    ShoveEvent { time_s: 5.10, dv_xy: [2.75, 1.35], strength: 1.15 },
+                ];
+                let shoves_heavy = vec![
+                    ShoveEvent { time_s: 1.05, dv_xy: [2.20, 0.85], strength: 1.00 },
+                    ShoveEvent { time_s: 2.45, dv_xy: [-2.45, 1.10], strength: 1.05 },
+                    ShoveEvent { time_s: 3.75, dv_xy: [2.95, -1.35], strength: 1.20 },
+                ];
+                let (_, tel2) = rollout_balance_policy(&rig, &policy, "5 Hits", 123, 0.65, Some(shoves_5));
+                let (_, tel3) = rollout_balance_policy(&rig, &policy, "4 Hits->Fall", 7, 0.85, Some(shoves_fall));
+                let (_, tel4) = rollout_balance_policy(&rig, &policy, "3 Heavy Shoves", 1, 1.05, Some(shoves_heavy));
+                *balance_tel = Some((
+                    primary_tel.clone(),
+                    vec![primary_tel, tel2, tel3, tel4],
+                ));
+
+                let duration = clip.duration;
+                let mut clip = clip;
+                clip.name = name.clone();
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped: false,
                     actuates: Vec::new(),
                     clip: Some(clip),
                     lint_cfg: lc,

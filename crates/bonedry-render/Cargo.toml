@@ -7,4 +7,5 @@ license.workspace = true
 [dependencies]
 bonedry-core = { workspace = true }
 bonedry-bind = { workspace = true }
+bonedry-motion = { workspace = true }
 miniz_oxide = { workspace = true }

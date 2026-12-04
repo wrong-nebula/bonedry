@@ -18,6 +18,7 @@ Rigging (MJCF-superset + Organic Skeletal):
   rig_from_parts(root="name", name="rig")
   skeleton(name="rig") | bone("name", parent="p", head=(x,y,z), tail=(x,y,z), tag="leg_L")
   biped_rig(name="hero")                    // standard tagged biped skeleton + proxy mesh
+  humanoid_balance_rig(name="walker")       // 13-link RL push-recovery humanoid (cyan/amber legs)
   tree_rig(name="oak")                      // rootcause-contract botanical tree skeleton + proxy mesh
   bind_skin(mesh="part", method="gvb", res=48, stiffness=0.5, cor=true, mode="cor"|"dqs"|"lbs")
   bake_twist_bones(limb="forearm_L", count=2)
@@ -36,6 +37,7 @@ Motion & Lint:
   actuate("joint", from=0, to=90, ease="cubic"|"linear"|"smoothstep", cyclic=true)
   ik_track("link", tip=(x,y,z), path=[(x,y,z), ...], solver="sdls"|"2bone"|"fabrik", posture_weight=0.05)
   walk_cycle(stride=0.9, speed=1.2, step_height=0.11, lean=0.10, bounce=0.035)
+  policy_rollout("policy.bdpol.json", seed=42, shove_scale=0.65, label="4 Hits")
   wind_sway(dir=(1,0,0), speed=6.0, gust_hz=1.0, stiffness=1.0)
   secondary_chain(bones=["tail_1","tail_2"], halflife=0.08)
   transition(clip_a, clip_b, mode="inertial_quintic", duration=0.25)
@@ -45,8 +47,8 @@ Motion & Lint:
   lint(swept_collision=true, ldlj=true, loop_closure=true, foot_slide=true, skin_collapse=true)
 
 Export (single-turn fused):
-  export(rig, clip, out=["strip_8f.png", "out.glb", "out.mjcf", "out.urdf", "out.usda",
-                         "out.ue.glb", "out.ue.usda", "out.godot.glb", "out.unity.glb"])
+  export(rig, clip, out=["strip_8f.png", "sheet.telemetry.png", "out.glb", "out.mjcf", "out.urdf",
+                         "out.puffer.py", "out.usda", "out.ue.glb", "out.ue.usda", "out.godot.glb", "out.unity.glb"])
 "#;
 
 /// GBNF grammar for constrained LLM decoding (`bonedry spec --gbnf`).

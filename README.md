@@ -69,8 +69,23 @@ Models had **zero pretraining exposure** to `BoneDry-Pipe` (given only the `907`
   <img src="assets/readme_lint_and_code.png" alt="BoneDry-Pipe Declarative DSL and Rotational Conservative Advancement Swept CCD Guard" width="100%" />
 </p>
 
-- **Zero-GPU 8-Frame Contact-Sheet PNG Renderer:** Software Z-buffered isometric contact sheet (`~25–55 KB` PNG) with depth silhouettes, skeletal bone overlays, green stance-foot indicators, and bright red swept-collision highlights.
-- **Modular Core + 5 Engine/Simulation Addons:** Canonical Z-up MJCF-superset IR exports cleanly to glTF 2.0 (`.glb` with `skins` & `UCX_*`), **MuJoCo (`.mjcf`)**, **ROS 2 (`.urdf` + explicit `*.export_loss_report.json`)**, **OpenUSD (`.usda` `UsdPhysics` + `mjcPhysics` + `UsdSkel`)**, **Unreal Engine 5 (`.ue.glb` / `.ue.usda` cm + retarget map)**, **Godot 4 (`.godot.glb` + `.bonemap.tres`)**, and **Unity (`.unity.glb` + `.unity_avatar.json`)**.
+- **Zero-GPU 8-Frame Contact-Sheet & 12-Frame RL Telemetry Renderer:** Software Z-buffered 2×2-SSAA isometric renderer (`bonedry-render`) with depth silhouettes, skeletal bone overlays, green stance-foot indicators, bright red swept-collision highlights, and a **12-keyframe + 4-trajectory RL balance telemetry sheet** (`.telemetry.png`).
+- **PufferLib Native Rust C-ABI RL Bridge (`addons/bonedry-puffer`) & Pure-Rust MLP Policy Rollouts:**
+  - Export any rig to a PufferLib-compatible vectorized environment (`--out walker.puffer.py --out walker.mjcf`) backed by our **`328 KB` `libbonedry_puffer` C-ABI** stepping at **3.90M raw env steps/sec** (**83.4k end-to-end PPO SPS** on Apple Silicon CPU).
+  - Train compact `61 KB` `.bdpol.json` MLP policies (`0.0% → 89.1%` push-recovery survival over 6.2M steps in ~74s via [`rl/train_puffer_balance.py`](rl/train_puffer_balance.py)), then execute them **natively inside BoneDry CLI & WASM** via `policy_rollout(...)` with zero Python/PyTorch runtime — exporting physically recovered animations straight to `.glb`, `.usda`, `.ue.glb`, `.godot.glb`, `.unity.glb`, and `.telemetry.png`.
+
+<p align="center">
+  <img src="assets/puffer_balance.telemetry.png" alt="BoneDry + PufferLib Foot-Scrambling Push-Recovery Balance: 12 Key Frames + 4 Top-Down CoM & Footprint Trajectories rendered in pure Rust" width="100%" />
+</p>
+
+```bash
+# Train a 61 KB PPO balance policy at 3.90M C-ABI env steps/sec, then roll out & render natively in Rust:
+cargo build --release -p bonedry-cli -p bonedry-puffer
+python3 rl/train_puffer_balance.py
+./target/release/bonedry eval --out balance.telemetry.png --out balance.glb examples/puffer_balance.bd
+```
+
+- **Modular Core + 6 Engine/Simulation/RL Addons:** Canonical Z-up MJCF-superset IR exports cleanly to glTF 2.0 (`.glb` with `skins` & `UCX_*`), **MuJoCo (`.mjcf`)**, **ROS 2 (`.urdf` + explicit `*.export_loss_report.json`)**, **PufferLib (`.puffer.py` + C-ABI `cdylib`)**, **OpenUSD (`.usda` `UsdPhysics` + `mjcPhysics` + `UsdSkel`)**, **Unreal Engine 5 (`.ue.glb` / `.ue.usda` cm + retarget map)**, **Godot 4 (`.godot.glb` + `.bonemap.tres`)**, and **Unity (`.unity.glb` + `.unity_avatar.json`)**.
 
 ---
 
@@ -203,6 +218,7 @@ const { result, artifacts } = await evalPipe(
 | **Core** | [`crates/bonedry-export`](crates/bonedry-export) | glTF 2.0 `.glb` importer (`forma`/`hullyeah` `UCX_*` + `LOD*`) & exporter (`skins` + `UCX_*` + hemisphere continuity) + `AddonRegistry` |
 | **Core** | [`crates/bonedry-cli`](crates/bonedry-cli) / [`crates/bonedry-wasm`](crates/bonedry-wasm) | Feature-gated native CLI + stdio MCP & zero-glue WASM `cdylib` (`npm/` `bonedry-3d` package) |
 | **Addon** | [`addons/bonedry-robotics`](addons/bonedry-robotics) | MuJoCo `.mjcf`/`.xml` (`UCX_*` convex geoms), ROS 2 `.urdf` + `*.export_loss_report.json`, robotics inertia lint |
+| **Addon** | [`addons/bonedry-puffer`](addons/bonedry-puffer) | PufferLib native Rust C-ABI `cdylib` vectorized RL env (`3.9M` SPS) + `.puffer.py` exporter & pure-Rust `.bdpol.json` MLP rollout bridge |
 | **Addon** | [`addons/bonedry-usd`](addons/bonedry-usd) | OpenUSD `.usda` (`UsdPhysics` + `mjcPhysics` for Isaac Lab / Newton + `UsdSkel` + `convexHull` UCX) |
 | **Addon** | [`addons/bonedry-ue`](addons/bonedry-ue) | Unreal Engine 5 `.ue.glb` & `.ue.usda` (cm `UsdSkel`), auto swing–twist baking, Mannequin retarget map |
 | **Addon** | [`addons/bonedry-godot`](addons/bonedry-godot) | Godot 4 `.godot.glb` + native `SkeletonProfileHumanoid` `.bonemap.tres` |

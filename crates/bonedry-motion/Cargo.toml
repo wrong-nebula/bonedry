@@ -5,9 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+bonedry-bind = { workspace = true }
 bonedry-core = { workspace = true }
 bonedry-solve = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 bonedry-bind = { workspace = true }

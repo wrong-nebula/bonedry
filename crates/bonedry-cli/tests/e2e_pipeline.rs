@@ -148,3 +148,42 @@ export(rig, clip, out=["collision_8f.png"])
 
     let _ = fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn pufferlib_addon_and_trained_policy_rollout_telemetry_sheet() {
+    let out_dir = temp_dir("puffer_balance");
+    let mut engine = BoneDryEngine::new();
+
+    // 1. Export PufferLib C-ABI wrapper (.puffer.py) + MuJoCo MJCF from humanoid_balance_rig
+    let gen_script = r#"rig = humanoid_balance_rig("walker")"#;
+    let puffer_py = out_dir.join("walker.puffer.py");
+    let mjcf = out_dir.join("walker.mjcf");
+    engine
+        .eval_script(gen_script, false, &[puffer_py.clone(), mjcf.clone()], None)
+        .expect("puffer + mjcf export should succeed");
+    let py_txt = fs::read_to_string(&puffer_py).unwrap();
+    assert!(py_txt.contains("BoneDryBalancePufferEnv"));
+    assert!(py_txt.contains("bonedry_puffer_vec_step"));
+    let mj_txt = fs::read_to_string(&mjcf).unwrap();
+    assert!(mj_txt.contains("<mujoco"));
+
+    // 2. Roll out the trained PPO policy (.bdpol.json) natively in Rust and export GLB + 12-frame telemetry PNG
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pol_path = repo_root.join("examples/policies/balance_ppo.bdpol.json");
+    let script = format!(
+        "rig = humanoid_balance_rig(\"balance_walker\")\nclip = rig | animate(name=\"push_recovery\", duration=8.0, fps=30, loop=false) | policy_rollout(\"{}\", seed=42, shove_scale=0.65, label=\"4 Hits\") | lint(swept_collision=false, ldlj=false)",
+        pol_path.display().to_string().replace('\\', "/")
+    );
+    let out_glb = out_dir.join("balance.glb");
+    let out_png = out_dir.join("balance.telemetry.png");
+    let eval = engine
+        .eval_script(&script, false, &[out_glb.clone(), out_png.clone()], None)
+        .expect("pure-Rust policy_rollout should succeed");
+    assert!(eval.clip_frames.unwrap_or(0) >= 200, "trained PPO policy should survive shoves");
+    let glb_bytes = fs::read(&out_glb).unwrap();
+    assert_eq!(&glb_bytes[0..4], b"glTF");
+    let png_bytes = fs::read(&out_png).unwrap();
+    assert_eq!(&png_bytes[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    let _ = fs::remove_dir_all(&out_dir);
+}
