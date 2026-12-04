@@ -31,14 +31,14 @@
       },
       "bonedry": {
         "n": 12,
-        "pass_at_1_count": 3,
-        "pass_at_1_pct": 25.0,
-        "pass_at_3_count": 10,
-        "pass_at_3_pct": 83.3,
-        "avg_turn1_tokens": 417,
-        "avg_cumulative_tokens": 1027.1,
-        "avg_lines": 14.1,
-        "median_exec_ms": 9.62
+        "pass_at_1_count": 9,
+        "pass_at_1_pct": 75.0,
+        "pass_at_3_count": 11,
+        "pass_at_3_pct": 91.7,
+        "avg_turn1_tokens": 439.2,
+        "avg_cumulative_tokens": 607.6,
+        "avg_lines": 16.6,
+        "median_exec_ms": 9.24
       }
     },
     "by_model": {
@@ -56,14 +56,14 @@
         },
         "bonedry": {
           "n": 4,
-          "pass_at_1_count": 0,
-          "pass_at_1_pct": 0.0,
+          "pass_at_1_count": 2,
+          "pass_at_1_pct": 50.0,
           "pass_at_3_count": 3,
           "pass_at_3_pct": 75.0,
-          "avg_turn1_tokens": 418.8,
-          "avg_cumulative_tokens": 1185,
-          "avg_lines": 14.5,
-          "median_exec_ms": 11.05
+          "avg_turn1_tokens": 453.2,
+          "avg_cumulative_tokens": 837.5,
+          "avg_lines": 15.8,
+          "median_exec_ms": 9.79
         }
       },
       "flash": {
@@ -80,14 +80,14 @@
         },
         "bonedry": {
           "n": 4,
-          "pass_at_1_count": 2,
-          "pass_at_1_pct": 50.0,
+          "pass_at_1_count": 3,
+          "pass_at_1_pct": 75.0,
           "pass_at_3_count": 4,
           "pass_at_3_pct": 100.0,
-          "avg_turn1_tokens": 403.5,
-          "avg_cumulative_tokens": 824.8,
-          "avg_lines": 14.8,
-          "median_exec_ms": 9.56
+          "avg_turn1_tokens": 391,
+          "avg_cumulative_tokens": 512,
+          "avg_lines": 16.2,
+          "median_exec_ms": 9.36
         }
       },
       "pro": {
@@ -104,14 +104,14 @@
         },
         "bonedry": {
           "n": 4,
-          "pass_at_1_count": 1,
-          "pass_at_1_pct": 25.0,
-          "pass_at_3_count": 3,
-          "pass_at_3_pct": 75.0,
-          "avg_turn1_tokens": 428.8,
-          "avg_cumulative_tokens": 1071.5,
-          "avg_lines": 13,
-          "median_exec_ms": 13.96
+          "pass_at_1_count": 4,
+          "pass_at_1_pct": 100.0,
+          "pass_at_3_count": 4,
+          "pass_at_3_pct": 100.0,
+          "avg_turn1_tokens": 473.2,
+          "avg_cumulative_tokens": 473.2,
+          "avg_lines": 17.8,
+          "median_exec_ms": 9.24
         }
       }
     },
@@ -130,14 +130,14 @@
         },
         "bonedry": {
           "n": 3,
-          "pass_at_1_count": 0,
-          "pass_at_1_pct": 0.0,
-          "pass_at_3_count": 1,
-          "pass_at_3_pct": 33.3,
-          "avg_turn1_tokens": 542,
-          "avg_cumulative_tokens": 1689.7,
-          "avg_lines": 16.7,
-          "median_exec_ms": 16.09
+          "pass_at_1_count": 1,
+          "pass_at_1_pct": 33.3,
+          "pass_at_3_count": 2,
+          "pass_at_3_pct": 66.7,
+          "avg_turn1_tokens": 526,
+          "avg_cumulative_tokens": 1054.7,
+          "avg_lines": 20.7,
+          "median_exec_ms": 12.48
         }
       },
       "T2": {
@@ -154,14 +154,14 @@
         },
         "bonedry": {
           "n": 3,
-          "pass_at_1_count": 0,
-          "pass_at_1_pct": 0.0,
+          "pass_at_1_count": 3,
+          "pass_at_1_pct": 100.0,
           "pass_at_3_count": 3,
           "pass_at_3_pct": 100.0,
-          "avg_turn1_tokens": 246.7,
-          "avg_cumulative_tokens": 682.7,
-          "avg_lines": 11,
-          "median_exec_ms": 15.61
+          "avg_turn1_tokens": 263.7,
+          "avg_cumulative_tokens": 263.7,
+          "avg_lines": 11.7,
+          "median_exec_ms": 680.4
         }
       },
       "T3": {
@@ -178,14 +178,14 @@
         },
         "bonedry": {
           "n": 3,
-          "pass_at_1_count": 1,
-          "pass_at_1_pct": 33.3,
+          "pass_at_1_count": 3,
+          "pass_at_1_pct": 100.0,
           "pass_at_3_count": 3,
           "pass_at_3_pct": 100.0,
-          "avg_turn1_tokens": 553,
-          "avg_cumulative_tokens": 1302,
-          "avg_lines": 15.3,
-          "median_exec_ms": 4.91
+          "avg_turn1_tokens": 599,
+          "avg_cumulative_tokens": 599,
+          "avg_lines": 18,
+          "median_exec_ms": 6.03
         }
       },
       "T4": {
@@ -206,10 +206,10 @@
           "pass_at_1_pct": 66.7,
           "pass_at_3_count": 3,
           "pass_at_3_pct": 100.0,
-          "avg_turn1_tokens": 326.3,
-          "avg_cumulative_tokens": 434,
-          "avg_lines": 13.3,
-          "median_exec_ms": 6.37
+          "avg_turn1_tokens": 368,
+          "avg_cumulative_tokens": 513,
+          "avg_lines": 16,
+          "median_exec_ms": 5.81
         }
       }
     }
@@ -298,51 +298,79 @@
       "pass_at_3": false,
       "turns_to_pass": null,
       "turns_attempted": 3,
-      "turn1_tokens": 539,
-      "cumulative_tokens": 1633,
-      "final_lines": 17,
-      "final_exec_ms": 16.09,
+      "turn1_tokens": 518,
+      "cumulative_tokens": 1620,
+      "final_lines": 19,
+      "final_exec_ms": 17.29,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": false,
-        "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.094282 m exceeds tolerance 0.000100 m\n[ERR JOINT_LIMIT_VIOLATION] joint 'j_crank' value 26.8526 outside [-6.2832, 12.5664] at frame 10\n[ERR JOINT_LIMIT_VIOLATION] joint 'j_rocker' value 0.0741 outside [-0.0548, 0.0548]"
+        "ground_disp_m": 0.0,
+        "crank_swept_deg": 0.0,
+        "rocker_amp_deg": 0.0,
+        "max_pin_c_err_m": 0.0,
+        "max_pin_b_err_m": 0.0,
+        "loop_dp_m": 0.0,
+        "loop_dr_deg": 0.0,
+        "quat_flips": 0
       },
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 19.35,
-          "exit_code": 2,
+          "exec_ms": 16.06,
+          "exit_code": 0,
           "passed": false,
           "oracle": {
             "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE] loop closure drift on 'crank': dpos=0.0486m, drot=97.47deg\n[ERR LOOP_CLOSURE] loop closure drift on 'rocker': dpos=0.0534m, drot=28.36deg\n[ERR LOOP_CLOSURE] loop closure drift on 'coupler': dpos=0.0955m, drot=141.78deg\n[ERR LOOP_CLOSURE_RESIDUAL] closed-"
+            "ground_disp_m": 0.0,
+            "crank_swept_deg": 360.0,
+            "rocker_amp_deg": 41.8,
+            "max_pin_c_err_m": 0.015915,
+            "max_pin_b_err_m": 0.043126,
+            "loop_dp_m": 0.0,
+            "loop_dr_deg": 0.0,
+            "quat_flips": 0
           },
-          "tokens_o200k": 539,
-          "lines": 17
+          "tokens_o200k": 518,
+          "lines": 18
         },
         {
           "turn": 2,
-          "exec_ms": 16.3,
-          "exit_code": 2,
+          "exec_ms": 12.12,
+          "exit_code": 0,
           "passed": false,
           "oracle": {
             "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE] loop closure drift on 'crank': dpos=0.0374m, drot=154.29deg\n[ERR LOOP_CLOSURE] loop closure drift on 'rocker': dpos=0.0789m, drot=49.69deg\n[ERR LOOP_CLOSURE] loop closure drift on 'coupler': dpos=0.1072m, drot=169.55deg\n[ERR LOOP_CLOSURE_RESIDUAL] closed"
+            "ground_disp_m": 0.0,
+            "crank_swept_deg": 360.0,
+            "rocker_amp_deg": 41.8,
+            "max_pin_c_err_m": 0.015913,
+            "max_pin_b_err_m": 0.043127,
+            "loop_dp_m": 0.0,
+            "loop_dr_deg": 0.0,
+            "quat_flips": 0
           },
-          "tokens_o200k": 547,
-          "lines": 17
+          "tokens_o200k": 544,
+          "lines": 18
         },
         {
           "turn": 3,
-          "exec_ms": 16.09,
-          "exit_code": 2,
+          "exec_ms": 17.29,
+          "exit_code": 0,
           "passed": false,
           "oracle": {
             "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.094282 m exceeds tolerance 0.000100 m\n[ERR JOINT_LIMIT_VIOLATION] joint 'j_crank' value 26.8526 outside [-6.2832, 12.5664] at frame 10\n[ERR JOINT_LIMIT_VIOLATION] joint 'j_rocker' value 0.0741 outside [-0.0548, 0.0548]"
+            "ground_disp_m": 0.0,
+            "crank_swept_deg": 0.0,
+            "rocker_amp_deg": 0.0,
+            "max_pin_c_err_m": 0.0,
+            "max_pin_b_err_m": 0.0,
+            "loop_dp_m": 0.0,
+            "loop_dr_deg": 0.0,
+            "quat_flips": 0
           },
-          "tokens_o200k": 547,
-          "lines": 17
+          "tokens_o200k": 558,
+          "lines": 19
         }
       ]
     },
@@ -411,14 +439,14 @@
       "model": "flash_lite",
       "task": "T2",
       "condition": "bonedry",
-      "pass_at_1": false,
+      "pass_at_1": true,
       "pass_at_3": true,
-      "turns_to_pass": 3,
-      "turns_attempted": 3,
-      "turn1_tokens": 251,
-      "cumulative_tokens": 778,
-      "final_lines": 10,
-      "final_exec_ms": 15.61,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 285,
+      "cumulative_tokens": 285,
+      "final_lines": 9,
+      "final_exec_ms": 13.55,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -427,8 +455,8 @@
         "max_gear_ratio_err_deg": 0.0,
         "pinion_axis_drift_m": 1e-06,
         "arm_lock_err_m": 1.2e-05,
-        "loop_dp_m": 9e-06,
-        "loop_dr_deg": 0.006,
+        "loop_dp_m": 2e-06,
+        "loop_dr_deg": 0.002,
         "mass_rel_err": 0.0,
         "urdf_ok": true,
         "quat_flips": 0
@@ -436,31 +464,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 6.86,
-          "exit_code": 1,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: rig_from_parts() expects an assembly input"
-          },
-          "tokens_o200k": 251,
-          "lines": 10
-        },
-        {
-          "turn": 2,
-          "exec_ms": 2181.72,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'pinion_gear': LDLJ=-14.07, peak=512.8 m/s^3\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'output_arm': LDLJ=-14.07, peak=512.9 m/s^3\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'drive_gear': LDLJ=-14.48, peak=0.0 m/s^3\n[ERR SWEPT_INTER"
-          },
-          "tokens_o200k": 250,
-          "lines": 9
-        },
-        {
-          "turn": 3,
-          "exec_ms": 15.61,
+          "exec_ms": 13.55,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -470,14 +474,14 @@
             "max_gear_ratio_err_deg": 0.0,
             "pinion_axis_drift_m": 1e-06,
             "arm_lock_err_m": 1.2e-05,
-            "loop_dp_m": 9e-06,
-            "loop_dr_deg": 0.006,
+            "loop_dp_m": 2e-06,
+            "loop_dr_deg": 0.002,
             "mass_rel_err": 0.0,
             "urdf_ok": true,
             "quat_flips": 0
           },
-          "tokens_o200k": 277,
-          "lines": 10
+          "tokens_o200k": 285,
+          "lines": 9
         }
       ]
     },
@@ -573,14 +577,14 @@
       "model": "flash_lite",
       "task": "T3",
       "condition": "bonedry",
-      "pass_at_1": false,
+      "pass_at_1": true,
       "pass_at_3": true,
-      "turns_to_pass": 3,
-      "turns_attempted": 3,
-      "turn1_tokens": 562,
-      "cumulative_tokens": 1683,
-      "final_lines": 16,
-      "final_exec_ms": 4.89,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 575,
+      "cumulative_tokens": 575,
+      "final_lines": 18,
+      "final_exec_ms": 6.03,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -598,31 +602,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 5.29,
-          "exit_code": 1,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: animate(): 'arm_rig' is not a rig"
-          },
-          "tokens_o200k": 562,
-          "lines": 16
-        },
-        {
-          "turn": 2,
-          "exec_ms": 3.45,
-          "exit_code": 1,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: rig_from_parts() expects an assembly input"
-          },
-          "tokens_o200k": 566,
-          "lines": 18
-        },
-        {
-          "turn": 3,
-          "exec_ms": 4.89,
+          "exec_ms": 6.03,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -638,8 +618,8 @@
             "loop_dp_m": 0.0,
             "quat_flips": 0
           },
-          "tokens_o200k": 555,
-          "lines": 16
+          "tokens_o200k": 575,
+          "lines": 18
         }
       ]
     },
@@ -727,16 +707,16 @@
       "pass_at_3": true,
       "turns_to_pass": 2,
       "turns_attempted": 2,
-      "turn1_tokens": 323,
-      "cumulative_tokens": 646,
-      "final_lines": 15,
-      "final_exec_ms": 6.5,
+      "turn1_tokens": 435,
+      "cumulative_tokens": 870,
+      "final_lines": 17,
+      "final_exec_ms": 5.61,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
         "post_ok": true,
         "arm_ok": true,
-        "arm_swept_deg": 45.0,
+        "arm_swept_deg": 50.0,
         "collided": false,
         "min_gap_m": 0.11,
         "quat_flips": 0
@@ -744,32 +724,32 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 7.15,
+          "exec_ms": 6.78,
           "exit_code": 2,
           "passed": false,
           "oracle": {
             "pass": false,
-            "error": "error: strict lint failed:\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0.6683s (gap=0.00006m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0.7000s (gap=0.00000m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0."
+            "error": "error: strict lint failed:\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0.7524s (gap=0.00006m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0.8000s (gap=0.00000m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'arm' and 'post' at t=0."
           },
-          "tokens_o200k": 323,
-          "lines": 15
+          "tokens_o200k": 435,
+          "lines": 17
         },
         {
           "turn": 2,
-          "exec_ms": 6.5,
+          "exec_ms": 5.61,
           "exit_code": 0,
           "passed": true,
           "oracle": {
             "pass": true,
             "post_ok": true,
             "arm_ok": true,
-            "arm_swept_deg": 45.0,
+            "arm_swept_deg": 50.0,
             "collided": false,
             "min_gap_m": 0.11,
             "quat_flips": 0
           },
-          "tokens_o200k": 323,
-          "lines": 15
+          "tokens_o200k": 435,
+          "lines": 17
         }
       ]
     },
@@ -848,20 +828,20 @@
       "condition": "bonedry",
       "pass_at_1": false,
       "pass_at_3": true,
-      "turns_to_pass": 3,
-      "turns_attempted": 3,
-      "turn1_tokens": 548,
-      "cumulative_tokens": 1696,
-      "final_lines": 19,
-      "final_exec_ms": 13.33,
+      "turns_to_pass": 2,
+      "turns_attempted": 2,
+      "turn1_tokens": 459,
+      "cumulative_tokens": 943,
+      "final_lines": 21,
+      "final_exec_ms": 12.48,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
         "ground_disp_m": 0.0,
         "crank_swept_deg": 359.88,
         "rocker_amp_deg": 48.58,
-        "max_pin_c_err_m": 2.5e-05,
-        "max_pin_b_err_m": 4.3e-05,
+        "max_pin_c_err_m": 2.7e-05,
+        "max_pin_b_err_m": 4.5e-05,
         "loop_dp_m": 0.000182,
         "loop_dr_deg": 0.122,
         "quat_flips": 0
@@ -869,31 +849,19 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 20.37,
+          "exec_ms": 13.08,
           "exit_code": 2,
           "passed": false,
           "oracle": {
             "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE] loop closure drift on 'crank': dpos=0.0045m, drot=26.68deg\n[WARN LOOP_SEAM_ROT] loop seam angular-velocity jump on 'crank': dw=173.23 deg/s (> 5.00 deg/s)\n[ERR LOOP_CLOSURE] loop closure drift on 'rocker': dpos=0.1911m, drot=146.07deg\n[WARN LOOP_SEAM_VEL"
+            "error": "error: strict lint failed:\n[ERR SWEPT_INTERPENETRATION] swept collision between 'ground' and 'coupler' at t=0.4721s (gap=0.00008m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'ground' and 'coupler' at t=0.5000s (gap=0.00000m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'ground' and"
           },
-          "tokens_o200k": 548,
+          "tokens_o200k": 459,
           "lines": 19
         },
         {
           "turn": 2,
-          "exec_ms": 14.11,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.003621 m exceeds tolerance 0.000100 m"
-          },
-          "tokens_o200k": 567,
-          "lines": 19
-        },
-        {
-          "turn": 3,
-          "exec_ms": 13.33,
+          "exec_ms": 12.48,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -901,14 +869,14 @@
             "ground_disp_m": 0.0,
             "crank_swept_deg": 359.88,
             "rocker_amp_deg": 48.58,
-            "max_pin_c_err_m": 2.5e-05,
-            "max_pin_b_err_m": 4.3e-05,
+            "max_pin_c_err_m": 2.7e-05,
+            "max_pin_b_err_m": 4.5e-05,
             "loop_dp_m": 0.000182,
             "loop_dr_deg": 0.122,
             "quat_flips": 0
           },
-          "tokens_o200k": 581,
-          "lines": 19
+          "tokens_o200k": 484,
+          "lines": 21
         }
       ]
     },
@@ -969,14 +937,14 @@
       "model": "flash",
       "task": "T2",
       "condition": "bonedry",
-      "pass_at_1": false,
+      "pass_at_1": true,
       "pass_at_3": true,
-      "turns_to_pass": 3,
-      "turns_attempted": 3,
-      "turn1_tokens": 254,
-      "cumulative_tokens": 791,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 234,
+      "cumulative_tokens": 234,
       "final_lines": 12,
-      "final_exec_ms": 12.75,
+      "final_exec_ms": 697.6,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -985,8 +953,8 @@
         "max_gear_ratio_err_deg": 0.0,
         "pinion_axis_drift_m": 1e-06,
         "arm_lock_err_m": 1.2e-05,
-        "loop_dp_m": 2e-06,
-        "loop_dr_deg": 0.002,
+        "loop_dp_m": 9e-06,
+        "loop_dr_deg": 0.006,
         "mass_rel_err": 0.0,
         "urdf_ok": true,
         "quat_flips": 0
@@ -994,40 +962,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 2240.1,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'pinion_gear': LDLJ=-14.07, peak=512.8 m/s^3\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'output_arm': LDLJ=-14.07, peak=512.9 m/s^3\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'drive_gear': LDLJ=-14.24, peak=0.0 m/s^3\n[ERR SWEPT_INTER"
-          },
-          "tokens_o200k": 254,
-          "lines": 11
-        },
-        {
-          "turn": 2,
-          "exec_ms": 13.5,
-          "exit_code": 0,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "base_disp_m": 0.0,
-            "drive_total_deg": 0.0,
-            "max_gear_ratio_err_deg": 0.0,
-            "pinion_axis_drift_m": 8e-06,
-            "arm_lock_err_m": 6.8e-05,
-            "loop_dp_m": 1e-06,
-            "loop_dr_deg": 0.001,
-            "mass_rel_err": 0.0,
-            "urdf_ok": true,
-            "quat_flips": 0
-          },
-          "tokens_o200k": 267,
-          "lines": 12
-        },
-        {
-          "turn": 3,
-          "exec_ms": 12.75,
+          "exec_ms": 697.6,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -1037,13 +972,13 @@
             "max_gear_ratio_err_deg": 0.0,
             "pinion_axis_drift_m": 1e-06,
             "arm_lock_err_m": 1.2e-05,
-            "loop_dp_m": 2e-06,
-            "loop_dr_deg": 0.002,
+            "loop_dp_m": 9e-06,
+            "loop_dr_deg": 0.006,
             "mass_rel_err": 0.0,
             "urdf_ok": true,
             "quat_flips": 0
           },
-          "tokens_o200k": 270,
+          "tokens_o200k": 234,
           "lines": 12
         }
       ]
@@ -1109,10 +1044,10 @@
       "pass_at_3": true,
       "turns_to_pass": 1,
       "turns_attempted": 1,
-      "turn1_tokens": 532,
-      "cumulative_tokens": 532,
-      "final_lines": 15,
-      "final_exec_ms": 4.91,
+      "turn1_tokens": 581,
+      "cumulative_tokens": 581,
+      "final_lines": 18,
+      "final_exec_ms": 6.24,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -1130,7 +1065,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 4.91,
+          "exec_ms": 6.24,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -1146,8 +1081,8 @@
             "loop_dp_m": 0.0,
             "quat_flips": 0
           },
-          "tokens_o200k": 532,
-          "lines": 15
+          "tokens_o200k": 581,
+          "lines": 18
         }
       ]
     },
@@ -1204,10 +1139,10 @@
       "pass_at_3": true,
       "turns_to_pass": 1,
       "turns_attempted": 1,
-      "turn1_tokens": 280,
-      "cumulative_tokens": 280,
-      "final_lines": 13,
-      "final_exec_ms": 6.37,
+      "turn1_tokens": 290,
+      "cumulative_tokens": 290,
+      "final_lines": 14,
+      "final_exec_ms": 5.81,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -1221,7 +1156,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 6.37,
+          "exec_ms": 5.81,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -1233,8 +1168,8 @@
             "min_gap_m": 0.11,
             "quat_flips": 0
           },
-          "tokens_o200k": 280,
-          "lines": 13
+          "tokens_o200k": 290,
+          "lines": 14
         }
       ]
     },
@@ -1311,55 +1246,45 @@
       "model": "pro",
       "task": "T1",
       "condition": "bonedry",
-      "pass_at_1": false,
-      "pass_at_3": false,
-      "turns_to_pass": null,
-      "turns_attempted": 3,
-      "turn1_tokens": 539,
-      "cumulative_tokens": 1740,
-      "final_lines": 14,
-      "final_exec_ms": 487.3,
+      "pass_at_1": true,
+      "pass_at_3": true,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 601,
+      "cumulative_tokens": 601,
+      "final_lines": 22,
+      "final_exec_ms": 12.04,
       "runtime": "bonedry_native",
       "final_oracle": {
-        "pass": false,
-        "error": "error: strict lint failed:\n[WARN LOOP_SEAM_ROT] loop seam angular-velocity jump on 'rocker': dw=7.30 deg/s (> 5.00 deg/s)\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.000136 m exceeds tolerance 0.000100 m\n[WARN ACTUATOR_OVERLOAD] joint 'j_crank' peak torque 1469.65 N*m exceeds max_torque 1"
+        "pass": true,
+        "ground_disp_m": 0.0,
+        "crank_swept_deg": 359.88,
+        "rocker_amp_deg": 48.58,
+        "max_pin_c_err_m": 2.4e-05,
+        "max_pin_b_err_m": 4.4e-05,
+        "loop_dp_m": 0.000182,
+        "loop_dr_deg": 0.122,
+        "quat_flips": 0
       },
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 15.05,
-          "exit_code": 2,
-          "passed": false,
+          "exec_ms": 12.04,
+          "exit_code": 0,
+          "passed": true,
           "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.003621 m exceeds tolerance 0.000100 m\n[ERR SWEPT_INTERPENETRATION] swept collision between 'ground' and 'coupler' at t=0.4666s (gap=0.00006m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'ground' and 'coupler' "
-          },
-          "tokens_o200k": 539,
-          "lines": 14
-        },
-        {
-          "turn": 2,
-          "exec_ms": 12.88,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.003621 m exceeds tolerance 0.000100 m"
-          },
-          "tokens_o200k": 600,
-          "lines": 14
-        },
-        {
-          "turn": 3,
-          "exec_ms": 487.3,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[WARN LOOP_SEAM_ROT] loop seam angular-velocity jump on 'rocker': dw=7.30 deg/s (> 5.00 deg/s)\n[ERR LOOP_CLOSURE_RESIDUAL] closed-loop pin residual 0.000136 m exceeds tolerance 0.000100 m\n[WARN ACTUATOR_OVERLOAD] joint 'j_crank' peak torque 1469.65 N*m exceeds max_torque 1"
+            "pass": true,
+            "ground_disp_m": 0.0,
+            "crank_swept_deg": 359.88,
+            "rocker_amp_deg": 48.58,
+            "max_pin_c_err_m": 2.4e-05,
+            "max_pin_b_err_m": 4.4e-05,
+            "loop_dp_m": 0.000182,
+            "loop_dr_deg": 0.122,
+            "quat_flips": 0
           },
           "tokens_o200k": 601,
-          "lines": 14
+          "lines": 22
         }
       ]
     },
@@ -1442,14 +1367,14 @@
       "model": "pro",
       "task": "T2",
       "condition": "bonedry",
-      "pass_at_1": false,
+      "pass_at_1": true,
       "pass_at_3": true,
-      "turns_to_pass": 2,
-      "turns_attempted": 2,
-      "turn1_tokens": 235,
-      "cumulative_tokens": 479,
-      "final_lines": 11,
-      "final_exec_ms": 22.3,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 272,
+      "cumulative_tokens": 272,
+      "final_lines": 14,
+      "final_exec_ms": 680.4,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -1467,19 +1392,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 1432.12,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[ERR SWEPT_INTERPENETRATION] swept collision between 'pinion_gear' and 'drive_gear' at t=0.0009s (gap=0.00010m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'output_arm' and 'base' at t=0.0000s (gap=0.00000m)\n[ERR SWEPT_INTERPENETRATION] swept collision between 'pi"
-          },
-          "tokens_o200k": 235,
-          "lines": 10
-        },
-        {
-          "turn": 2,
-          "exec_ms": 22.3,
+          "exec_ms": 680.4,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -1495,8 +1408,8 @@
             "urdf_ok": true,
             "quat_flips": 0
           },
-          "tokens_o200k": 244,
-          "lines": 11
+          "tokens_o200k": 272,
+          "lines": 14
         }
       ]
     },
@@ -1579,82 +1492,49 @@
       "model": "pro",
       "task": "T3",
       "condition": "bonedry",
-      "pass_at_1": false,
+      "pass_at_1": true,
       "pass_at_3": true,
-      "turns_to_pass": 3,
-      "turns_attempted": 3,
-      "turn1_tokens": 565,
-      "cumulative_tokens": 1691,
-      "final_lines": 15,
-      "final_exec_ms": 5.4,
+      "turns_to_pass": 1,
+      "turns_attempted": 1,
+      "turn1_tokens": 641,
+      "cumulative_tokens": 641,
+      "final_lines": 18,
+      "final_exec_ms": 5.28,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
         "base_disp_m": 0.0,
         "waypoint_errs_m": [
-          0.0,
-          0.0,
-          0.0
+          0.00026,
+          0.00032,
+          0.00057
         ],
-        "max_wp_err_m": 0.0,
-        "max_joint_gap_m": 0.0,
+        "max_wp_err_m": 0.00057,
+        "max_joint_gap_m": 0.000117,
         "loop_dp_m": 0.0,
         "quat_flips": 0
       },
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 29.4,
-          "exit_code": 2,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "error": "error: strict lint failed:\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'elbow': LDLJ=-14.63, peak=113.1 m/s^3\n[WARN LDLJ_JERK_SPIKE] unphysical jerk on 'wrist': LDLJ=-15.37, peak=212.8 m/s^3\n[ERR SWEPT_INTERPENETRATION] swept collision between 'base' and 'wrist' at t=0.0000s (gap=0.00000m)\n[ERR SWEPT_"
-          },
-          "tokens_o200k": 565,
-          "lines": 15
-        },
-        {
-          "turn": 2,
-          "exec_ms": 4.82,
-          "exit_code": 0,
-          "passed": false,
-          "oracle": {
-            "pass": false,
-            "base_disp_m": 0.0,
-            "waypoint_errs_m": [
-              0.06833,
-              0.07,
-              0.06988
-            ],
-            "max_wp_err_m": 0.07,
-            "max_joint_gap_m": 0.0,
-            "loop_dp_m": 0.0,
-            "quat_flips": 0
-          },
-          "tokens_o200k": 563,
-          "lines": 15
-        },
-        {
-          "turn": 3,
-          "exec_ms": 5.4,
+          "exec_ms": 5.28,
           "exit_code": 0,
           "passed": true,
           "oracle": {
             "pass": true,
             "base_disp_m": 0.0,
             "waypoint_errs_m": [
-              0.0,
-              0.0,
-              0.0
+              0.00026,
+              0.00032,
+              0.00057
             ],
-            "max_wp_err_m": 0.0,
-            "max_joint_gap_m": 0.0,
+            "max_wp_err_m": 0.00057,
+            "max_joint_gap_m": 0.000117,
             "loop_dp_m": 0.0,
             "quat_flips": 0
           },
-          "tokens_o200k": 563,
-          "lines": 15
+          "tokens_o200k": 641,
+          "lines": 18
         }
       ]
     },
@@ -1711,10 +1591,10 @@
       "pass_at_3": true,
       "turns_to_pass": 1,
       "turns_attempted": 1,
-      "turn1_tokens": 376,
-      "cumulative_tokens": 376,
-      "final_lines": 12,
-      "final_exec_ms": 5.62,
+      "turn1_tokens": 379,
+      "cumulative_tokens": 379,
+      "final_lines": 17,
+      "final_exec_ms": 6.45,
       "runtime": "bonedry_native",
       "final_oracle": {
         "pass": true,
@@ -1728,7 +1608,7 @@
       "turns": [
         {
           "turn": 1,
-          "exec_ms": 5.62,
+          "exec_ms": 6.45,
           "exit_code": 0,
           "passed": true,
           "oracle": {
@@ -1740,8 +1620,8 @@
             "min_gap_m": 0.11,
             "quat_flips": 0
           },
-          "tokens_o200k": 376,
-          "lines": 12
+          "tokens_o200k": 379,
+          "lines": 17
         }
       ]
     }

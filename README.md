@@ -22,29 +22,29 @@ Every metric below is reproduced end-to-end and verified by an independent exter
 
 | Engine | Binary / Install | Cold-Start (median) | Peak RSS (`/usr/bin/time -l`) | Script Tokens (`o200k_base`) | Quat Flips | Speedup |
 |---|---:|---:|---:|---:|---:|---:|
-| **BoneDry Native (`--strict`)** | **1.02 MB** | **14.9 ms** | **3.5 MB** | **252** | **0** | **1.0×** |
-| **BoneDry WASM (`node`)** | **860 KB** | **59.3 ms** | 57.2 MB | **252** | **0** | 4.0× slower |
-| Python (`trimesh + scipy`) | ~180 MB | 575.3 ms | 96.8 MB | 1,552 | 0 | **38.7× slower** |
-| Blender 5.3.0 headless (`bpy`) | 952.7 MB | 897.6 ms | 238.8 MB | 964 | 5 | **60.4× slower** |
+| **BoneDry Native (`--strict` + CCD)** | **1.03 MB** | **20.8 ms** | **3.4 MB** | **230** | **0** | **1.0×** |
+| **BoneDry WASM (`node`)** | **865 KB** | **58.8 ms** | 56.8 MB | **230** | **0** | 2.8× slower |
+| Python (`trimesh + scipy`) | ~180 MB | 535.8 ms | 95.8 MB | 1,552 | 0 | **25.8× slower** |
+| Blender 5.3.0 headless (`bpy`) | 952.7 MB | 824.4 ms | 235.9 MB | 964 | 5 | **39.6× slower** |
 
 ### Blind Multi-Model LLM Ablation (3 Model Tiers × 4 Tasks × 2 Conditions = 24 Trials)
 
-Models had **zero pretraining exposure** to `BoneDry-Pipe` (given only the `907`-token `bonedry spec` and evaluated under `--strict`) vs full Python / Blender `bpy` access, up to 3 turns each:
+Models had **zero pretraining exposure** to `BoneDry-Pipe` (given only `bonedry spec` and evaluated under `--strict`) vs full Python / Blender `bpy` access, up to 3 turns each:
 
-| Model Tier | Python / Blender (`Pass@3`) | **BoneDry-Pipe (`Pass@3`)** | Mean Cum. Tokens (`Py` → `BoneDry`) | Mean Lines (`Py` → `BoneDry`) | Median Exec (`Py` → `BoneDry`) |
+| Model Tier | Python / bpy (`Pass@1` / `Pass@3`) | **BoneDry-Pipe (`Pass@1` / `Pass@3`)** | Mean Cum. Tokens (`Py` → `BoneDry`) | Mean Lines (`Py` → `BoneDry`) | Median Exec (`Py` → `BoneDry`) |
 |---|---:|---:|---:|---:|---:|
-| **`flash_lite`** | 0.0% (0/4) | **75.0% (3/4)** | 4,829 → **1,185** | 119 → **14.5** | 758 ms → **11.1 ms** |
-| **`flash`** | 100.0% (4/4) | **100.0% (4/4)** | 4,515 → **825** | 321 → **14.8** | 541 ms → **9.6 ms** |
-| **`pro`** | 100.0% (4/4) | 75.0% (3/4)* | 7,032 → **1,072** | 353 → **13.0** | 637 ms → **14.0 ms** |
-| **OVERALL (n=12)** | 66.7% (8/12) | **83.3% (10/12)** | 5,458 → **1,027 (5.3× fewer)** | 264 → **14.1 (18.7× less)** | 697 ms → **9.6 ms (72.5× faster)** |
+| **`flash_lite`** | 0.0% / 0.0% | **50.0% / 75.0%** | 4,829 → **838** | 119 → **15.8** | 758 ms → **9.8 ms** |
+| **`flash`** | 75.0% / 100.0% | **75.0% / 100.0%** | 4,515 → **512** | 321 → **16.2** | 541 ms → **9.4 ms** |
+| **`pro`** | 25.0% / 100.0% | **100.0% / 100.0%** | 7,032 → **473** | 353 → **17.8** | 637 ms → **9.2 ms** |
+| **OVERALL (n=12)** | 33.3% / 66.7% | **75.0% / 91.7%** | 5,458 → **608 (9.0× fewer)** | 264 → **16.6 (15.9× less)** | 697 ms → **9.2 ms (75.5× faster)** |
 
-*\*Honest `--strict` note: `pro T1` reached `0.136 mm` pin closure error (15× tighter than the `2.0 mm` external oracle) on turn 3, which BoneDry's `0.100 mm` `--strict` gate rejected; reported unmodified as a miss. Exact Blow & Binstock inertia matches `trimesh` to `≤ 1.26e-6` mass / `≤ 4.09e-5` principal tensor error across all 4 beveled CAD parts. MCP `tools/list` schema is `283` tokens (`o200k_base`); GBNF grammar is `337` tokens.*
+*Exact Blow & Binstock inertia matches `trimesh` to `≤ 1.26e-6` mass / `≤ 4.09e-5` principal tensor error across all 4 beveled CAD parts. MCP `tools/list` schema is `283` tokens (`o200k_base`); GBNF grammar is `337` tokens; full `bonedry spec` is `1,118` tokens.*
 
 ---
 
 ## Features
 
-- **Declarative `BoneDry-Pipe` Language (`907` tokens + `337`-token GBNF):** Chain assembly loading, rigid/skeletal binding, joints, closed loops, procedural motion, smoothing, and deterministic linting cleanly (`load() | rig_from_parts(...) | joint(...) | gear_couple(...) | animate(...) | actuate(...) | lint(...)`) with zero fragile GUI clicking.
+- **Declarative `BoneDry-Pipe` Language (`1,118` tokens + `337`-token GBNF):** Chain assembly loading, rigid/skeletal binding, joints, closed loops, procedural motion, smoothing, and deterministic linting cleanly (`load() | rig_from_parts(...) | joint(...) | gear_couple(...) | animate(...) | actuate(...) | lint(...)`) with zero fragile GUI clicking.
 - **Exact Mechanical & Robotics Kinematics:**
   - **Blow & Binstock** exact watertight polyhedral mass, center of mass, full 3×3 symmetric inertia tensor, and 3×3 Jacobi principal-axis diagonalization.
   - **Müller (2020) rigid-body XPBD** positional & angular constraint projections supporting `fixed`, `hinge` (limits + motor), `slider`, `ball` (swing/twist cone), hydraulic telescoping `piston`, `gear_couple`, spatial `tendon`, and **closed-loop 4-bar linkages** (`< 1.6e-5 m` residual).
@@ -149,7 +149,7 @@ BoneDry is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**
 
 - **LLM Agent Skill:** [`SKILL.md`](SKILL.md)
 - **Constrained-decoding grammar (`337` tokens):** `bonedry spec --gbnf`
-- **Language reference (`907` tokens):** `bonedry spec`
+- **Language reference (`1,118` tokens):** `bonedry spec`
 - **Benchmarks & External Oracle:** [`bench/README.md`](bench/README.md)
 - **Zero-Backend Browser Playground:** [`web/index.html`](web/index.html) (loads `npm/wasm/bonedry.wasm` directly with drag-and-drop Forma/Hullyeah `.glb` VFS mounting)
 

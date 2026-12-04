@@ -1041,7 +1041,17 @@ impl BoneDryEngine {
                     other => return Err(format!("unknown joint type '{other}'")),
                 };
 
+                let is_fixed = matches!(kind, JointKind::Fixed);
                 let jid = rig.add_joint_world(jname, pid, cid, kind, anchor, axis, damping);
+                if is_fixed {
+                    // A child rigidly fixed to a moving parent (e.g. an output arm hub mounted onto
+                    // a rotating pinion shaft) inherits contact exclusion with the parent's own
+                    // parent link (grandparent housing/shaft) so mating bearing surfaces don't
+                    // false-trigger solid swept interpenetration.
+                    if let Some(gp) = rig.joints.iter().find(|j| j.child == pid).map(|j| j.parent) {
+                        rig.add_contact_exclude(gp, cid);
+                    }
+                }
                 if let Some(mt) = get_kw(&call.args, "max_torque")
                     .map(|v| v.as_f64())
                     .transpose()?
@@ -1066,16 +1076,24 @@ impl BoneDryEngine {
                 let b_name = get_kw(&call.args, "b").ok_or("loop_connect() requires b")?.as_str()?;
                 let la = rig.link_id(a_name).ok_or_else(|| format!("unknown link '{a_name}'"))?;
                 let lb = rig.link_id(b_name).ok_or_else(|| format!("unknown link '{b_name}'"))?;
-                let anchor_a = get_kw(&call.args, "anchor_a")
-                    .map(|v| v.as_vec3())
-                    .transpose()?
-                    .unwrap_or(Vec3::ZERO)
-                    * sc;
-                let anchor_b = get_kw(&call.args, "anchor_b")
-                    .map(|v| v.as_vec3())
-                    .transpose()?
-                    .unwrap_or(Vec3::ZERO)
-                    * sc;
+                let (anchor_a, anchor_b) = if let Some(at_val) = get_kw(&call.args, "at") {
+                    let world_pin = at_val.as_vec3()? * sc;
+                    let aa = rig.links[la.0].rest_world.inverse_rigid().transform_point(world_pin);
+                    let ab = rig.links[lb.0].rest_world.inverse_rigid().transform_point(world_pin);
+                    (aa, ab)
+                } else {
+                    let aa = get_kw(&call.args, "anchor_a")
+                        .map(|v| v.as_vec3())
+                        .transpose()?
+                        .unwrap_or(Vec3::ZERO)
+                        * sc;
+                    let ab = get_kw(&call.args, "anchor_b")
+                        .map(|v| v.as_vec3())
+                        .transpose()?
+                        .unwrap_or(Vec3::ZERO)
+                        * sc;
+                    (aa, ab)
+                };
                 let compliance = get_kw(&call.args, "compliance")
                     .map(|v| v.as_f64())
                     .transpose()?
@@ -1125,6 +1143,10 @@ impl BoneDryEngine {
                     phase_offset: phase,
                     compliance: 0.0,
                 });
+                // Meshing gears intentionally touch at their pitch circles; exclude from solid CCD.
+                let m_child = rig.joints[mj.0].child;
+                let s_child = rig.joints[sj.0].child;
+                rig.add_contact_exclude(m_child, s_child);
                 Ok(RuntimeVal::Rig(rig))
             }
             "piston" => {
@@ -1286,14 +1308,32 @@ impl BoneDryEngine {
                 Ok(RuntimeVal::Rig(rig))
             }
             "animate" => {
-                let rig = if let Some(arg0) = get_pos_or_kw(&call.args, 0, "rig") {
+                let (rig, pos_clip_name) = if let RuntimeVal::Rig(r) = input {
+                    let cname = get_pos_or_kw(&call.args, 0, "name")
+                        .map(|v| v.as_str())
+                        .transpose()?
+                        .map(|s| s.to_string());
+                    (r, cname)
+                } else if let Some(arg0) = get_pos_or_kw(&call.args, 0, "rig") {
                     let rname = arg0.as_str()?;
-                    match env.get(rname) {
-                        Some(RuntimeVal::Rig(r)) => r.clone(),
-                        _ => return Err(format!("animate(): '{}' is not a rig", rname)),
+                    let found = env
+                        .get(rname)
+                        .and_then(|v| match v {
+                            RuntimeVal::Rig(r) => Some(r.clone()),
+                            _ => None,
+                        })
+                        .or_else(|| {
+                            env.values().find_map(|v| match v {
+                                RuntimeVal::Rig(r) if r.name == rname => Some(r.clone()),
+                                _ => None,
+                            })
+                        });
+                    match found {
+                        Some(r) => (r, None),
+                        None => return Err(format!("animate(): '{}' is not a rig", rname)),
                     }
                 } else {
-                    expect_rig(input, "animate()")?
+                    (expect_rig(input, "animate()")?, None)
                 };
                 let duration = get_kw(&call.args, "duration")
                     .map(|v| v.as_f64())
@@ -1310,8 +1350,9 @@ impl BoneDryEngine {
                 let name = get_kw(&call.args, "name")
                     .map(|v| v.as_str())
                     .transpose()?
-                    .unwrap_or("clip")
-                    .to_string();
+                    .map(|s| s.to_string())
+                    .or(pos_clip_name)
+                    .unwrap_or_else(|| "clip".to_string());
                 Ok(RuntimeVal::ClipBuilder {
                     rig,
                     name,
@@ -1361,14 +1402,22 @@ impl BoneDryEngine {
                     .transpose()?
                     .map(EaseMode::parse)
                     .unwrap_or(EaseMode::Cubic);
-                let continuous = get_kw(&call.args, "continuous")
+                let continuous_kw = get_kw(&call.args, "continuous")
                     .map(|v| v.as_bool())
-                    .transpose()?
-                    .unwrap_or(false);
-                let cyclic = get_kw(&call.args, "cyclic")
+                    .transpose()?;
+                let cyclic_kw = get_kw(&call.args, "cyclic")
                     .map(|v| v.as_bool())
-                    .transpose()?
-                    .unwrap_or(looped && !continuous);
+                    .transpose()?;
+                // Auto-enable continuous constant-velocity spin when looping an exact non-zero
+                // integer multiple of 360 deg (e.g. from=0, to=360) and neither flag was forced.
+                let delta_deg = (to_raw - from_raw).abs();
+                let is_full_turns = !is_slider
+                    && delta_deg >= 359.9
+                    && ((delta_deg / 360.0) - (delta_deg / 360.0).round()).abs() < 1e-3;
+                let continuous = continuous_kw.unwrap_or(
+                    looped && cyclic_kw.is_none() && is_full_turns,
+                );
+                let cyclic = cyclic_kw.unwrap_or(looped && !continuous);
 
                 actuates.push(ActuateTarget {
                     joint_id: jid,

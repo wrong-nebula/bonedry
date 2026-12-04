@@ -36,14 +36,28 @@ impl LinkMotion {
         let omega = dq.log_so3() / dt;
         let omega_norm = omega.length();
 
-        // Swept AABB expanded by rotational arc bound: r_max * (1 - cos(min(pi, |w|*dt / 2)))
-        // Plus conservative chord bound r_max * sin(min(pi/2, |w|*dt/2)) for full rotational sweep safety.
-        let half_ang = (0.5 * omega_norm * dt).min(PI);
-        let rot_pad = r_max * (1.0 - half_ang.cos()).max(half_ang.min(0.5 * PI).sin());
-        let swept_aabb = local_aabb
+        // Exact anisotropic rotational broadphase bound:
+        // Since Δr = R(u, θ)r - r is strictly orthogonal to rotation axis u = ω/|ω|,
+        // |Δr · e_k| <= |Δr| * sqrt(1 - u_k^2) <= 2 * r_max * sin(min(pi/2, |ω|*dt/2)) * sqrt(1 - u_k^2).
+        // Zero false broadphase padding along the spin axis (e.g. stacked gears/arms along Z),
+        // while remaining 100% mathematically conservative for arbitrary 3D tumbling motion.
+        let half_ang = (0.5 * omega_norm * dt).min(0.5 * PI);
+        let max_chord = 2.0 * r_max * half_ang.sin();
+        let pad = if omega_norm > 1e-12 {
+            let u = omega / omega_norm;
+            Vec3::new(
+                max_chord * (1.0 - u.x * u.x).max(0.0).sqrt() + 1e-4,
+                max_chord * (1.0 - u.y * u.y).max(0.0).sqrt() + 1e-4,
+                max_chord * (1.0 - u.z * u.z).max(0.0).sqrt() + 1e-4,
+            )
+        } else {
+            Vec3::splat(1e-4)
+        };
+        let mut swept_aabb = local_aabb
             .transformed(&tf0)
-            .union(&local_aabb.transformed(&tf1))
-            .expand_scalar(rot_pad + 1e-4);
+            .union(&local_aabb.transformed(&tf1));
+        swept_aabb.min -= pad;
+        swept_aabb.max += pad;
 
         Self { com0, rot0, vel, omega, omega_norm, r_max, com_to_link, swept_aabb }
     }
