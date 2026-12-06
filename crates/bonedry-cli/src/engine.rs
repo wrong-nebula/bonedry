@@ -19,7 +19,9 @@ use bonedry_motion::{
     StrideWheelConfig, WindSwayConfig, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
 };
 use bonedry_render::{render_balance_telemetry_sheet_png, render_rig_telemetry_sheet_png};
-use bonedry_solve::{SdlsConfig, XpbdConfig};
+use bonedry_solve::{
+    resolve_clip_collisions, CollisionResolveConfig, SdlsConfig, XpbdConfig,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 #[cfg(not(target_arch = "wasm32"))]
@@ -2031,12 +2033,24 @@ impl BoneDryEngine {
                     .map(|v| v.as_f64())
                     .transpose()?
                     .unwrap_or(0.05);
+                let avoid_col = get_kw(&call.args, "avoid_collisions")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(false);
+                let margin = get_kw(&call.args, "margin")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.004)
+                    * sc;
+                let mut sdls_config = SdlsConfig::default();
+                sdls_config.avoid_collisions = avoid_col;
+                sdls_config.collision_margin = margin.max(0.0);
                 let spec = IkTrackSpec {
                     link_id: lid,
                     local_tip: tip,
                     waypoints,
                     posture_weight,
-                    sdls_config: SdlsConfig::default(),
+                    sdls_config,
                 };
                 let clip = generate_ik_track(&rig, name.clone(), duration, fps, looped, &spec);
                 Ok(RuntimeVal::ClipBuilder {
@@ -2047,6 +2061,82 @@ impl BoneDryEngine {
                     looped,
                     actuates: Vec::new(),
                     clip: Some(clip),
+                    lint_cfg: lc,
+                })
+            }
+            "avoid_collisions" => {
+                // Ultra-fast active self-collision & geometry penetration prevention:
+                // - mode="solver": native Müller unilateral GJK/EPA contact projection inside XPBD
+                // - mode="project": joint-space FK Jacobian GJK/EPA + swept interval bisection
+                // - mode="auto" (default): XPBD unilateral contacts (for actuate) + swept project guard
+                let margin = get_kw(&call.args, "margin")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.004)
+                    * sc;
+                let mode = get_kw(&call.args, "mode")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("auto");
+                let swept_guard = get_kw(&call.args, "swept")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(true);
+                let smooth_passes = get_kw(&call.args, "smooth")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(2.0)
+                    .clamp(0.0, 8.0) as usize;
+
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                } = input
+                else {
+                    return Err("avoid_collisions() must follow animate()/actuate()/clip stage".into());
+                };
+
+                let base_clip = if let Some(c) = clip {
+                    c
+                } else if !actuates.is_empty() {
+                    let mut xpbd_cfg = XpbdConfig::default();
+                    if mode == "solver" || mode == "auto" {
+                        xpbd_cfg.avoid_collisions = true;
+                        xpbd_cfg.collision_margin = margin.max(0.0);
+                        xpbd_cfg.contact_compliance = 0.0;
+                    }
+                    generate_actuate(&rig, name.clone(), duration, fps, looped, &actuates, xpbd_cfg)
+                } else {
+                    return Err("avoid_collisions() has no motion clip or actuations to guard".into());
+                };
+
+                let resolved_clip = if mode == "solver" {
+                    base_clip
+                } else {
+                    let rcfg = CollisionResolveConfig {
+                        margin: margin.max(0.0),
+                        max_iters_per_frame: 24,
+                        swept_guard,
+                        smooth_passes,
+                    };
+                    let (c_out, _rep) = resolve_clip_collisions(&rig, &base_clip, &rcfg);
+                    c_out
+                };
+
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: resolved_clip.duration,
+                    fps: resolved_clip.fps,
+                    looped,
+                    actuates: Vec::new(),
+                    clip: Some(resolved_clip),
                     lint_cfg: lc,
                 })
             }

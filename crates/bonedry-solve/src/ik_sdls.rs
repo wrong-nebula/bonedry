@@ -1,3 +1,4 @@
+use crate::collision::ColliderSet;
 use crate::fk::evaluate_fk_chain;
 use bonedry_core::{DMat, JointId, JointKind, LinkId, RigGraph, Transform, Vec3};
 use std::collections::HashSet;
@@ -27,6 +28,10 @@ pub struct SdlsConfig {
     pub gamma_max: f64,
     /// Damping factor for null-space pseudoinverse projection.
     pub nullspace_lambda: f64,
+    /// Enable active GJK/EPA self-collision & obstacle barrier avoidance during IK solves.
+    pub avoid_collisions: bool,
+    /// Minimum surface clearance in meters when `avoid_collisions` is enabled.
+    pub collision_margin: f64,
 }
 
 impl Default for SdlsConfig {
@@ -36,6 +41,8 @@ impl Default for SdlsConfig {
             tolerance_m: 1e-5,
             gamma_max: FRAC_PI_4,
             nullspace_lambda: 0.05,
+            avoid_collisions: false,
+            collision_margin: 0.004,
         }
     }
 }
@@ -127,6 +134,17 @@ pub fn solve_sdls_ik(
     let n = active_joints.len();
     let k = targets.len();
     let m = 3 * k;
+
+    let (colliders, mut col_scratch, all_link_ancestors) = if config.avoid_collisions {
+        let cs = ColliderSet::from_rig(rig);
+        let sc = cs.make_scratch();
+        let anc: Vec<HashSet<JointId>> = (0..rig.links.len())
+            .map(|li| ancestor_joints_of_link(rig, LinkId(li)))
+            .collect();
+        (Some(cs), Some(sc), Some(anc))
+    } else {
+        (None, None, None)
+    };
 
     let is_rotational: Vec<bool> = active_joints
         .iter()
@@ -343,6 +361,58 @@ pub fn solve_sdls_ik(
                     let nudge = if col % 2 == 0 { 0.08 } else { -0.08 };
                     dq_total[col] = nudge;
                     let _ = jid;
+                }
+            }
+        }
+
+        // 4b. Active GJK/EPA self-collision & obstacle repulsive projection inside SDLS IK
+        if let (Some(ref cs), Some(ref mut sc), Some(ref link_anc)) =
+            (&colliders, &mut col_scratch, &all_link_ancestors)
+        {
+            cs.detect_contacts_into(&transforms, config.collision_margin, sc);
+            for c in &sc.contacts {
+                let viol = config.collision_margin - c.signed_dist;
+                if viol <= 1e-7 {
+                    continue;
+                }
+                let mut g = vec![0.0f64; n];
+                let mut g_norm2 = 0.0f64;
+                for (col, &jid) in active_joints.iter().enumerate() {
+                    let moves_a = link_anc[c.link_a.0].contains(&jid);
+                    let moves_b = link_anc[c.link_b.0].contains(&jid);
+                    if moves_a == moves_b {
+                        continue;
+                    }
+                    let j = &rig.joints[jid.0];
+                    let p_tf = transforms[j.parent.0];
+                    let axis_w = p_tf.transform_dir(j.axis_parent).normalize_or_zero();
+                    let anchor_w = p_tf.transform_point(j.anchor_parent);
+                    let is_slider = matches!(j.kind, JointKind::Slider { .. });
+                    let dp_dq = if moves_b {
+                        if is_slider { axis_w } else { axis_w.cross(c.point_b - anchor_w) }
+                    } else if is_slider {
+                        -axis_w
+                    } else {
+                        -axis_w.cross(c.point_a - anchor_w)
+                    };
+                    let grad = dp_dq.dot(c.normal);
+                    g[col] = grad;
+                    g_norm2 += grad * grad;
+                }
+                if g_norm2 > 1e-12 {
+                    // Cancel any inward-penetrating velocity component along the contact normal
+                    let proj_in: f64 = (0..n).map(|i| dq_total[i] * g[i]).sum();
+                    if proj_in < 0.0 {
+                        let cancel = -proj_in / (g_norm2 + 1e-6);
+                        for i in 0..n {
+                            dq_total[i] += cancel * g[i];
+                        }
+                    }
+                    // Add smooth repulsive clearance push
+                    let push = (viol * 0.85) / (g_norm2 + 1e-4);
+                    for i in 0..n {
+                        dq_total[i] += push * g[i];
+                    }
                 }
             }
         }

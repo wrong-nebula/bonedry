@@ -54,6 +54,8 @@ Motion & Lint (pipe from `rig` into `animate(...)`):
   explode(axis="auto"|x|y|z, factor=1.8, ease="smoothstep")
   turntable(turns=1, axis=z)
   smooth(mode="spring", halflife=0.06)
+  avoid_collisions(margin=0.004, mode="auto"|"solver"|"project", swept=true, smooth=2)
+        // Actively prevents self-collisions & penetrating geometry (warm-started GJK/EPA + XPBD unilateral contact + swept interval guard)
   lint(swept_collision=true, ldlj=true, loop_closure=true, foot_slide=true, skin_collapse=true)
 
 Export (single-turn fused):

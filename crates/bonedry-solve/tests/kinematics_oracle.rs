@@ -81,6 +81,7 @@ fn closed_loop_four_bar_crank_rocker_residual_under_1e5() {
         iterations_per_substep: 10,
         velocity_damping: 0.45,
         gravity: Vec3::ZERO,
+        ..XpbdConfig::default()
     };
     let mut solver = XpbdSolver::from_rig(&rig, cfg);
 
@@ -161,6 +162,7 @@ fn gear_ratio_phase_lock_over_three_revolutions() {
             iterations_per_substep: 8,
             velocity_damping: 0.3,
             gravity: Vec3::ZERO,
+            ..XpbdConfig::default()
         },
     );
 

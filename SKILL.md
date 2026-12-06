@@ -9,7 +9,7 @@ Pure-Rust (~1.2 MB native / ~1.1 MB WASM) headless rigging, kinematics, procedur
 
 - **Canonical Core:** Meters, right-handed **Z-up**, radians internally (degrees in `BoneDry-Pipe` DSL), MJCF-superset constraint graph (closed loops, gear ratios, hydraulic pistons, tendons, exact Blow & Binstock polyhedral inertia).
 - **Zero-GPU Visual Verification:** 8-frame isometric contact-sheet `.png` (red swept-collision highlights) and 1920×1540 2×2-SSAA 12-frame + 4-trajectory RL `.telemetry.png`.
-- **0-Token-When-Clean Lint:** Deterministic `animsmith`-grade track hygiene (`QUAT_FLIP`, `LOOP_CLOSURE`, `LOOP_SEAM_VEL/ROT`, `HIGH_JERK_LDLJ`, `FOOT_SLIDE`, `SKIN_COLLAPSE`) + exact Rotational Conservative Advancement swept CCD.
+- **0-Token-When-Clean Lint & Active Collision Prevention:** Deterministic `animsmith`-grade track hygiene (`QUAT_FLIP`, `LOOP_CLOSURE`, `LOOP_SEAM_VEL/ROT`, `HIGH_JERK_LDLJ`, `FOOT_SLIDE`, `SKIN_COLLAPSE`) + exact Rotational Conservative Advancement swept CCD + active zero-allocation warm-started **GJK/EPA self-collision & penetration prevention** (`avoid_collisions(...)`, `ik_track(..., avoid_collisions=true)`, and unilateral XPBD rigid contacts at `0.23 μs/step` / `4.4M` queries/sec).
 - **PufferLib Native C-ABI & Pure-Rust RL Rollouts:** Export any rig to `.puffer.py` backed by `libbonedry_puffer` (`3.9M` raw SPS bipedal balance + `1.0–1.2M` raw SPS generic arbitrary-rig C-ABI), train compact `~50–60 KB` `.bdpol.json` MLP policies, and run `policy_rollout(...)` or Bollo quintic `policy_blend(...)` natively in CLI, WASM, or the Forma Goal Planner with zero Python/PyTorch runtime.
 
 ## Cross-engine goal planner
@@ -85,8 +85,8 @@ BoneDry shares Forma and Hullyeah's exact Z-up/glTF coordinate contract, `UCX_<p
 3. **Define Kinematics / Skinning:**
    - **Mechanical / Robotics:** `rig_from_parts(root=..., density=...) | joint(...) | loop_connect(...) | gear_couple(...) | piston(...) | tendon(...)`
    - **Organic / Foliage:** `biped_rig(...)`, `tree_rig(...)`, or `skeleton() | bone(...) | bind_skin(mesh=..., res=48, mode="cor") | bake_twist_bones(...)`
-4. **Animate, Blend RL Policies & Lint in One Turn:**
-   Pipe into `animate(...) | actuate(...)` / `ik_track(...)` / `explode(...)` / `turntable(...)` / `walk_cycle(...)` / `wind_sway(...)` / `policy_rollout("policy.bdpol.json", ...)` / `policy_blend("policy.bdpol.json", duration=4.0, blend=0.25, return_home=true)` / `transition(clip_a, clip_b, duration=0.25)` / `secondary_chain(...)` / `smooth(halflife=...)` / `lint(swept_collision=true)` and export both `preview.png` / `.telemetry.png` and target formats in the same `eval(out=[...])` call.
+4. **Animate, Prevent Collisions & Lint in One Turn:**
+   Pipe into `animate(...) | actuate(...)` / `ik_track(..., avoid_collisions=true)` / `explode(...)` / `turntable(...)` / `walk_cycle(...)` / `wind_sway(...)` / `policy_rollout("policy.bdpol.json", ...)` / `policy_blend("policy.bdpol.json", duration=4.0, blend=0.25, return_home=true)` / `transition(clip_a, clip_b, duration=0.25)` / `avoid_collisions(margin=0.004, mode="auto"|"solver"|"project", swept=true)` / `secondary_chain(...)` / `smooth(halflife=...)` / `lint(swept_collision=true)` and export both `preview.png` / `.telemetry.png` and target formats in the same `eval(out=[...])` call.
    - Tip: Use `loop_connect("name", a="l1", b="l2", at=(x,y,z))` with world pin coordinates for closed loops, and `actuate("j", from=0, to=360)` with `loop=true` (auto-enables `continuous=true`).
 5. **Inspect Visually & Iterate with `tx`:**
    Read the 8-frame contact-sheet `.png` or 12-frame `.telemetry.png` to verify motion, framing, blend seams, and zero red collision highlights. Use `tx(action="checkpoint"|"rollback"|"undo"|"reset")` to explore variants in O(1) time.
