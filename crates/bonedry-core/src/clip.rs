@@ -1,6 +1,6 @@
 use crate::cloth::ClothTrack3D;
 use crate::gamedev::{
-    AnimEvent, HitboxWindow3D, RootMotionMode, SmearArc3D, StateMachineSpec,
+    AnimEvent, FacialTrack, HitboxWindow3D, RootMotionMode, SmearArc3D, StateMachineSpec,
 };
 use crate::math::{Aabb, Quat, Transform, Vec3};
 use crate::rig::{JointId, LinkId, RigGraph};
@@ -48,6 +48,9 @@ pub struct Clip {
     /// Optional declarative animation state machine graph for game-engine export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
+    /// Optional procedural facial blink & lip-sync track (glTF morph targets).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facial: Option<FacialTrack>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -75,6 +78,7 @@ impl Clip {
             root_motion_mode: RootMotionMode::None,
             packed_clips: Vec::new(),
             state_machine: None,
+            facial: None,
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }

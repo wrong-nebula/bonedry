@@ -183,3 +183,18 @@ pub struct StateMachineSpec {
     pub states: Vec<StateNodeSpec>,
     pub transitions: Vec<StateTransitionSpec>,
 }
+
+/// Per-frame procedural facial animation track (blinks, jaw/viseme lip-sync, expression).
+/// Exported as glTF 2.0 morph targets (`blink`, `jaw_open`, `smile`) in 3D and `SlotSwap2D` + live face overlays in 2D.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FacialTrack {
+    /// Per-frame eye-blink closure weight in `[0.0, 1.0]`.
+    pub blink_weights: Vec<f32>,
+    /// Per-frame jaw / mouth open weight in `[0.0, 1.0]` driven by `lip_sync`.
+    pub jaw_open: Vec<f32>,
+    /// Per-frame mouth stretch / smile weight in `[0.0, 1.0]`.
+    pub mouth_smile: Vec<f32>,
+    /// Per-frame discrete viseme label (`"rest"`, `"A"`, `"E"`, `"I"`, `"O"`, `"U"`, `"M"`, `"F"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visemes: Vec<String>,
+}

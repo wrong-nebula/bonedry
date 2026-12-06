@@ -491,12 +491,14 @@ pub fn generate_quadruped_gait_3d(
         for &(th_name, sh_name, ph) in &legs {
             let p = 2.0 * PI * (u + ph);
             let swing = amp * p.sin();
-            let lift = (p.cos()).max(0.0);
+            // Smooth C-infinity knee lift avoids derivative kinks at loop seams!
+            let lift = 0.5 * (1.0 + p.cos());
+            let lift_smooth = lift * lift;
             if let Some(tid) = rig.link_id(th_name) {
                 d.insert(tid, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, swing)));
             }
             if let Some(sid) = rig.link_id(sh_name) {
-                d.insert(sid, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, 0.72 * lift)));
+                d.insert(sid, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, 0.72 * lift_smooth)));
             }
         }
 

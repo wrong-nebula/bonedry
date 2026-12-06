@@ -16,9 +16,9 @@ pub use addon::{
 pub use clip::{Clip, JointTrack, LinkTrack};
 pub use cloth::{ClothGarment3D, ClothMaterial, ClothPin3D, ClothTrack3D};
 pub use gamedev::{
-    AnimEvent, EquippedProp2D, EquippedProp3D, HitboxKind, HitboxWindow2D, HitboxWindow3D,
-    RootMotionMode, SlotSwap2D, SmearArc2D, SmearArc3D, Socket2D, Socket3D, StateMachineSpec,
-    StateNodeSpec, StateTransitionSpec,
+    AnimEvent, EquippedProp2D, EquippedProp3D, FacialTrack, HitboxKind, HitboxWindow2D,
+    HitboxWindow3D, RootMotionMode, SlotSwap2D, SmearArc2D, SmearArc3D, Socket2D, Socket3D,
+    StateMachineSpec, StateNodeSpec, StateTransitionSpec,
 };
 pub use d2::{
     Aabb2, Clip2D, ClothGarment2D, ClothPin2D, ClothTrack2D, DeformMode2D, DrawOrderEvent2D,

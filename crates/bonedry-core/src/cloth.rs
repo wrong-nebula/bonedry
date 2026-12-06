@@ -90,11 +90,26 @@ impl ClothMaterial {
     }
 
     #[must_use]
+    pub fn hair() -> Self {
+        Self {
+            density_kg_m2: 0.14,
+            stretch_compliance: 1e-5,
+            bend_compliance: 0.45,
+            drag: 0.72,
+            lift: 0.32,
+            damping: 0.42,
+            thickness: 0.010,
+            friction: 0.25,
+        }
+    }
+
+    #[must_use]
     pub fn from_preset(name: &str) -> Self {
         match name.to_ascii_lowercase().as_str() {
             "silk" | "scarf" | "chiffon" => Self::silk(),
             "cotton" | "linen" | "skirt" => Self::cotton(),
             "leather" | "heavy" | "armor" => Self::leather(),
+            "hair" | "ponytail" | "mane" => Self::hair(),
             _ => Self::cape(),
         }
     }
@@ -122,6 +137,72 @@ pub struct ClothGarment3D {
 }
 
 impl ClothGarment3D {
+    /// Generate a tapered 3D XPBD ponytail / hair ribbon attached to `head`.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_hair_3d(
+        name: impl Into<String>,
+        attach_link: LinkId,
+        attach_rest_world: Transform,
+        root_world: Vec3,
+        width: f64,
+        length: f64,
+        cols: usize,
+        rows: usize,
+        color: [f32; 4],
+        material: ClothMaterial,
+    ) -> Self {
+        let cols = cols.max(2);
+        let rows = rows.max(3);
+        let mut rest_positions = Vec::with_capacity(cols * rows);
+        let mut uvs = Vec::with_capacity(cols * rows);
+        let mut pins = Vec::with_capacity(cols);
+        let inv_attach = attach_rest_world.inverse_rigid();
+
+        for r in 0..rows {
+            let v = (r as f64) / ((rows - 1) as f64);
+            // Taper sharply toward ponytail tip
+            let w = width * (1.0 - 0.72 * v).max(0.015);
+            let back_x = -0.04 - 0.20 * v - 0.05 * v * v;
+            let z = root_world.z + 0.04 * (v * std::f64::consts::PI).sin() - length * v;
+            for c in 0..cols {
+                let u = (c as f64) / ((cols - 1) as f64);
+                let y = root_world.y + (u - 0.5) * w;
+                let p = Vec3::new(root_world.x + back_x, y, z);
+                let vi = rest_positions.len();
+                rest_positions.push(p);
+                uvs.push([u as f32, v as f32]);
+                if r == 0 {
+                    pins.push(ClothPin3D {
+                        vertex: vi,
+                        link: attach_link,
+                        local_offset: inv_attach.transform_point(p),
+                    });
+                }
+            }
+        }
+        let mut triangles = Vec::with_capacity((cols - 1) * (rows - 1) * 2);
+        for r in 0..(rows - 1) {
+            for c in 0..(cols - 1) {
+                let i00 = (r * cols + c) as u32;
+                let i10 = (r * cols + c + 1) as u32;
+                let i01 = ((r + 1) * cols + c) as u32;
+                let i11 = ((r + 1) * cols + c + 1) as u32;
+                triangles.push([i00, i01, i11]);
+                triangles.push([i00, i11, i10]);
+            }
+        }
+        Self {
+            name: name.into(),
+            rest_positions,
+            triangles,
+            uvs,
+            color,
+            pins,
+            material,
+        }
+    }
+
     /// Generate a flared 3D cape draped behind `attach_link` (canonical Z-up, character facing `+X`).
     #[must_use]
     #[allow(clippy::too_many_arguments)]

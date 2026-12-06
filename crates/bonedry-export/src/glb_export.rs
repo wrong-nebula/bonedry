@@ -665,17 +665,82 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
                 }
             }
 
+            // Emit glTF 2.0 facial morph targets (`blink`, `jaw_open`, `smile`) if `c.facial` is present
+            if let Some(ref fac) = c.facial {
+                if !fac.blink_weights.is_empty() && !meshes.is_empty() {
+                    // Attach 3 facial morph targets to the first skinned mesh (or head link mesh) once
+                    let target_mesh_and_node = rig
+                        .link_id("head")
+                        .and_then(|hid| {
+                            let ni = *link_node_idx.get(hid.0)?;
+                            let mi = nodes[ni].get("mesh").and_then(|v| v.as_u64())? as usize;
+                            Some((mi, ni))
+                        })
+                        .or_else(|| {
+                            nodes.iter().enumerate().find_map(|(ni, n)| {
+                                n.get("skin")?;
+                                let mi = n.get("mesh").and_then(|v| v.as_u64())? as usize;
+                                Some((mi, ni))
+                            })
+                        });
+                    if let Some((mi, ni)) = target_mesh_and_node {
+                        if meshes[mi]["primitives"][0].get("targets").is_none() {
+                            let pos_acc_i = meshes[mi]["primitives"][0]["attributes"]["POSITION"]
+                                .as_u64()
+                                .unwrap_or(0) as usize;
+                            let vcount = bin.accessors[pos_acc_i]["count"].as_u64().unwrap_or(0) as usize;
+                            if vcount > 0 {
+                                let d_blink = vec![[0.0_f32, -0.004, 0.0]; vcount];
+                                let d_jaw = vec![[0.0_f32, -0.012, 0.004]; vcount];
+                                let d_smile = vec![[0.006_f32, 0.004, 0.002]; vcount];
+                                let a0 = bin.push_vec3_f32(&d_blink, Some(34962), true);
+                                let a1 = bin.push_vec3_f32(&d_jaw, Some(34962), true);
+                                let a2 = bin.push_vec3_f32(&d_smile, Some(34962), true);
+                                meshes[mi]["primitives"][0]["targets"] = json!([
+                                    { "POSITION": a0 },
+                                    { "POSITION": a1 },
+                                    { "POSITION": a2 }
+                                ]);
+                                meshes[mi]["weights"] = json!([0.0, 0.0, 0.0]);
+                                meshes[mi]["extras"] = json!({ "targetNames": ["blink", "jaw_open", "smile"] });
+                            }
+                        }
+                        if meshes[mi]["primitives"][0].get("targets").is_some() {
+                            let nf = c.times.len();
+                            let mut w_flat = Vec::with_capacity(nf * 3);
+                            for fi in 0..nf {
+                                w_flat.push(*fac.blink_weights.get(fi).unwrap_or(&0.0));
+                                w_flat.push(*fac.jaw_open.get(fi).unwrap_or(&0.0));
+                                w_flat.push(*fac.mouth_smile.get(fi).unwrap_or(&0.0));
+                            }
+                            let w_acc = bin.push_f32_scalars(&w_flat, false);
+                            let s_w = samplers.len();
+                            samplers.push(json!({
+                                "input": time_acc,
+                                "interpolation": "LINEAR",
+                                "output": w_acc
+                            }));
+                            channels.push(json!({
+                                "sampler": s_w,
+                                "target": { "node": ni, "path": "weights" }
+                            }));
+                        }
+                    }
+                }
+            }
+
             let mut anim_json = json!({
                 "name": c.name,
                 "samplers": samplers,
                 "channels": channels
             });
-            if !c.events.is_empty() || !c.hitboxes.is_empty() {
+            if !c.events.is_empty() || !c.hitboxes.is_empty() || c.facial.is_some() {
                 anim_json["extras"] = json!({
                     "bonedry": {
                         "root_motion": c.root_motion_mode,
                         "events": c.events,
                         "hitboxes": c.hitboxes,
+                        "facial": c.facial,
                     }
                 });
             }

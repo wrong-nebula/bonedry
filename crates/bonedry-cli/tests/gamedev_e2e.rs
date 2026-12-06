@@ -362,3 +362,85 @@ boss_clip = boss | retarget(mocap, foot_lock=true, name="boss_slash") | lint(swe
     let boss_gltf = parse_glb_json(&boss_arts[0].bytes);
     assert_eq!(boss_gltf["animations"][0]["name"], "boss_slash");
 }
+
+#[test]
+fn gamedev_foot_lock_custom_equip_ragdoll_death_pair_scene_and_facial() {
+    // 1. Clean 3D Knight: custom assembly blade equip + cloth_hair + foot_lock + polish_motion + blink/lip_sync morphs
+    let clean_src = std::fs::read_to_string(repo_root().join("examples/gamedev_3d_clean_knight.bd"))
+        .expect("read gamedev_3d_clean_knight.bd");
+    let mut c_eng = BoneDryEngine::new();
+    c_eng.memory_only = true;
+    let c_out = c_eng
+        .eval_script(&clean_src, true, &[PathBuf::from("clean.glb"), PathBuf::from("clean.png")], None)
+        .expect("strict eval gamedev_3d_clean_knight.bd");
+    assert!(
+        c_out.lint.is_none(),
+        "expected 0-token-when-clean lint after foot_lock + polish_motion, got: {:?}",
+        c_out.lint
+    );
+    let c_arts = c_eng.take_captured_outputs();
+    let c_gltf = parse_glb_json(&c_arts[0].bytes);
+    assert!(
+        c_gltf["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["name"] == "PROP_forma_blade"),
+        "expected custom-equipped PROP_forma_blade in GLB"
+    );
+    assert!(
+        c_gltf["meshes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["extras"]["targetNames"] == serde_json::json!(["blink", "jaw_open", "smile"])),
+        "expected glTF 2.0 facial morph targetNames [blink, jaw_open, smile]"
+    );
+    assert!(
+        c_gltf["animations"][0]["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|ch| ch["target"]["path"] == "weights"),
+        "expected glTF weights animation channel for facial morphs"
+    );
+
+    // 2. 3D Two-Character Synced Duel (`pair_scene` + `ragdoll_death`)
+    let duel3_src = std::fs::read_to_string(repo_root().join("examples/gamedev_3d_duel_pair.bd"))
+        .expect("read gamedev_3d_duel_pair.bd");
+    let mut d3_eng = BoneDryEngine::new();
+    d3_eng.memory_only = true;
+    let d3_out = d3_eng
+        .eval_script(&duel3_src, true, &[PathBuf::from("duel3.glb"), PathBuf::from("duel3.png")], None)
+        .expect("strict eval gamedev_3d_duel_pair.bd");
+    assert_eq!(d3_out.links, 32, "expected 16 + 16 merged links in 3D pair_scene");
+    let d3_arts = d3_eng.take_captured_outputs();
+    let d3_gltf = parse_glb_json(&d3_arts[0].bytes);
+    let evs = d3_gltf["animations"][0]["extras"]["bonedry"]["events"]
+        .as_array()
+        .unwrap();
+    assert!(
+        evs.iter().any(|e| e["name"] == "b_sfx_ragdoll_collapse"),
+        "expected synced b_sfx_ragdoll_collapse event in 3D pair_scene"
+    );
+
+    // 3. 2D Two-Character Synced Duel (`custom_katana` + `cloth_hair` + `lip_sync` + `blink_cycle` + `ragdoll_death` + `pair_scene`)
+    let duel2_src = std::fs::read_to_string(repo_root().join("examples/gamedev_2d_duel_pair.bd"))
+        .expect("read gamedev_2d_duel_pair.bd");
+    let mut d2_eng = BoneDryEngine::new();
+    d2_eng.memory_only = true;
+    let d2_out = d2_eng
+        .eval_script(
+            &duel2_src,
+            true,
+            &[PathBuf::from("duel2.spine.json"), PathBuf::from("duel2.png")],
+            None,
+        )
+        .expect("strict eval gamedev_2d_duel_pair.bd");
+    assert_eq!(d2_out.links, 26, "expected 13 + 13 merged links in 2D pair_scene");
+    let d2_arts = d2_eng.take_captured_outputs();
+    let spine: serde_json::Value = serde_json::from_slice(&d2_arts[0].bytes).unwrap();
+    let slots = spine["animations"]["hero_vs_enemy_2d"]["slots"].as_object().unwrap();
+    assert!(slots.contains_key("a_slot_eyes"), "expected blink slot swap in 2D pair_scene");
+    assert!(slots.contains_key("a_slot_mouth"), "expected lip_sync mouth viseme slot swap in 2D pair_scene");
+}

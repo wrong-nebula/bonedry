@@ -2,7 +2,8 @@ use crate::d2::cloth::ClothTrack2D;
 use crate::d2::math::{Aabb2, Rot2, Transform2D, Vec2};
 use crate::d2::rig::Rig2D;
 use crate::gamedev::{
-    AnimEvent, HitboxWindow2D, RootMotionMode, SlotSwap2D, SmearArc2D, StateMachineSpec,
+    AnimEvent, FacialTrack, HitboxWindow2D, RootMotionMode, SlotSwap2D, SmearArc2D,
+    StateMachineSpec,
 };
 use crate::rig::{JointId, LinkId};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,9 @@ pub struct Clip2D {
     /// Optional declarative animation state machine graph for game-engine export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
+    /// Optional procedural facial blink & lip-sync track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facial: Option<FacialTrack>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -97,6 +101,7 @@ impl Clip2D {
             root_motion_mode: RootMotionMode::None,
             packed_clips: Vec::new(),
             state_machine: None,
+            facial: None,
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }

@@ -112,6 +112,7 @@ fn rotational_conservative_advancement_catches_midframe_tunneling_collision() {
         root_motion_mode: bonedry_core::RootMotionMode::None,
         packed_clips: Vec::new(),
         state_machine: None,
+        facial: None,
         max_loop_residual_m: 0.0,
         peak_joint_torques: Vec::new(),
     };

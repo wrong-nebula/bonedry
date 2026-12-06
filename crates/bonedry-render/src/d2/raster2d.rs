@@ -625,6 +625,39 @@ pub fn render_gamedev_overlays_2d(
             }
         }
     }
+
+    // 4. Live 2D Facial Blink & Lip-Sync Mouth Overlay on head-tagged links
+    if let Some(ref fac) = c.facial {
+        let nf = c.times.len().max(1);
+        let u = if c.duration > 1e-6 {
+            (t / c.duration).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let fi = ((u * ((nf - 1) as f64)).round() as usize).min(nf - 1);
+        let blink = *fac.blink_weights.get(fi).unwrap_or(&0.0);
+        let jaw = *fac.jaw_open.get(fi).unwrap_or(&0.0);
+        for l in &rig.links {
+            if l.tags.iter().any(|tg| tg == "head") {
+                let tf = &poses[l.id.0];
+                if blink > 0.45 {
+                    let eye_s = cam.project(tf.transform_point(Vec2::new(0.14, -0.065)));
+                    canvas.draw_circle(eye_s.0, eye_s.1, 3.0 * ss, [238, 198, 162, 255]);
+                    canvas.draw_segment(
+                        (eye_s.0 - 3.2 * ss, eye_s.1),
+                        (eye_s.0 + 3.2 * ss, eye_s.1),
+                        1.4 * ss,
+                        [28, 32, 42, 255],
+                    );
+                }
+                if jaw > 0.12 {
+                    let mouth_s = cam.project(tf.transform_point(Vec2::new(0.075, -0.078)));
+                    let r_m = (1.6 + 2.8 * (jaw as f64)) * ss;
+                    canvas.draw_circle(mouth_s.0, mouth_s.1, r_m, [132, 34, 42, 255]);
+                }
+            }
+        }
+    }
 }
 
 /// Helper to compute union swept world AABB for a `Rig2D` with optional `Clip2D`.

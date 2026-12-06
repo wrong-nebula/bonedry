@@ -127,6 +127,88 @@ impl ClothGarment2D {
         }
     }
 
+    /// Generate a tapered 2D XPBD ponytail / hair ribbon attached behind `head`.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_hair_2d(
+        name: impl Into<String>,
+        attach_link: LinkId,
+        attach_rest_world: Transform2D,
+        root_world: Vec2,
+        width: f64,
+        length: f64,
+        cols: usize,
+        rows: usize,
+        z_order: i32,
+        color: [f32; 4],
+        material: ClothMaterial,
+    ) -> Self {
+        let cols = cols.max(2);
+        let rows = rows.max(3);
+        let mut rest_positions = Vec::with_capacity(cols * rows);
+        let mut uvs = Vec::with_capacity(cols * rows);
+        let mut pins = Vec::with_capacity(cols);
+        let inv_attach = attach_rest_world.inverse();
+
+        for r in 0..rows {
+            let v = (r as f64) / ((rows - 1) as f64);
+            let w = width * (1.0 - 0.72 * v).max(0.016);
+            let cx = root_world.x - 0.14 * v - 0.08 * v * v;
+            let cy = root_world.y + 0.03 * (v * std::f64::consts::PI).sin() - length * v;
+            for c in 0..cols {
+                let u = (c as f64) / ((cols - 1) as f64);
+                let x = cx + (u - 0.5) * w;
+                let p = Vec2::new(x, cy);
+                let vi = rest_positions.len();
+                rest_positions.push(p);
+                uvs.push([u as f32, v as f32]);
+                if r == 0 {
+                    pins.push(ClothPin2D {
+                        vertex: vi,
+                        link: attach_link,
+                        local_offset: inv_attach.transform_point(p),
+                    });
+                }
+            }
+        }
+        let mut triangles = Vec::with_capacity((cols - 1) * (rows - 1) * 2);
+        for r in 0..(rows - 1) {
+            for c in 0..(cols - 1) {
+                let i00 = (r * cols + c) as u32;
+                let i10 = (r * cols + c + 1) as u32;
+                let i01 = ((r + 1) * cols + c) as u32;
+                let i11 = ((r + 1) * cols + c + 1) as u32;
+                triangles.push([i00, i01, i11]);
+                triangles.push([i00, i11, i10]);
+            }
+        }
+        let mut outline_indices = Vec::with_capacity(2 * cols + 2 * rows - 4);
+        for c in (0..cols).rev() {
+            outline_indices.push(c);
+        }
+        for r in 1..rows {
+            outline_indices.push(r * cols);
+        }
+        for c in 1..cols {
+            outline_indices.push((rows - 1) * cols + c);
+        }
+        for r in (1..(rows - 1)).rev() {
+            outline_indices.push(r * cols + (cols - 1));
+        }
+        Self {
+            name: name.into(),
+            rest_positions,
+            triangles,
+            outline_indices,
+            uvs,
+            color,
+            stroke: Some(([0.14, 0.12, 0.10, 1.0], 0.010)),
+            z_order,
+            pins,
+            material,
+        }
+    }
+
     /// Generate a 2D side-view flared skirt pinned at the waist (`attach_link`).
     #[must_use]
     #[allow(clippy::too_many_arguments)]

@@ -1,11 +1,15 @@
 pub mod balance_rl;
 pub mod d2;
+pub mod facial;
 pub mod gamedev;
 pub mod inertialize;
 pub mod locomotion;
+pub mod polish;
 pub mod procedural;
+pub mod ragdoll_death;
 pub mod retarget;
 pub mod rig_rl;
+pub mod scene_pair;
 pub mod spring;
 pub mod traversal;
 pub mod wind;
@@ -27,11 +31,19 @@ pub use d2::{
     transition_inertial_quintic_2d, ActuateTarget2D, IkTrack2DSpec, Keyframe2DSpec, RigRl2DEnv,
     RigRl2DSpec, WalkCycle2DConfig,
 };
+pub use facial::{
+    apply_blink_cycle_2d, apply_blink_cycle_3d, apply_lip_sync_2d, apply_lip_sync_3d,
+};
 pub use gamedev::{
     apply_additive_layer_3d, apply_look_at_3d, apply_root_motion_3d, apply_two_hand_grip_3d,
     generate_hit_react_3d, generate_idle_breathe_3d, generate_run_cycle_3d,
     generate_swing_attack_3d, mirror_clip_3d,
 };
+pub use polish::{
+    apply_foot_lock_2d, apply_foot_lock_3d, apply_motion_polish_2d, apply_motion_polish_3d,
+};
+pub use ragdoll_death::{generate_ragdoll_death_2d, generate_ragdoll_death_3d};
+pub use scene_pair::{compose_pair_scene_2d, compose_pair_scene_3d};
 pub use traversal::{
     generate_crouch_walk_3d, generate_dodge_roll_3d, generate_jump_arc_3d,
     generate_quadruped_gait_3d, generate_strafe_pack_3d,

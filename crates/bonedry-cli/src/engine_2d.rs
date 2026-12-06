@@ -19,15 +19,17 @@ use bonedry_core::{
 use bonedry_export::{extrude_clip_2d_to_3d, extrude_rig_2d_to_3d, project_rig_3d_to_2d};
 use bonedry_lint::{lint_rig_and_clip_2d, LintConfig};
 use bonedry_motion::{
-    apply_additive_layer_2d, apply_keyframes_2d, apply_look_at_2d, apply_root_motion_2d,
+    apply_additive_layer_2d, apply_blink_cycle_2d, apply_foot_lock_2d, apply_keyframes_2d,
+    apply_lip_sync_2d, apply_look_at_2d, apply_motion_polish_2d, apply_root_motion_2d,
     apply_secondary_chain_2d, apply_squash_stretch_2d, apply_two_hand_grip_2d, blend_rig2d_policy,
-    generate_actuate_2d, generate_crouch_walk_2d, generate_dodge_roll_2d, generate_hit_react_2d,
-    generate_idle_breathe_2d, generate_ik_track_multi_2d, generate_jump_arc_2d,
-    generate_jump_cycle_2d, generate_quadruped_gait_2d, generate_run_cycle_2d,
-    generate_simulate_2d, generate_strafe_pack_2d, generate_swing_attack_2d,
-    generate_walk_cycle_2d, generate_wind_sway_2d, mirror_clip_2d, retarget_clip_3d_to_2d,
-    rollout_rig2d_policy, smooth_clip_spring_2d, transition_inertial_quintic_2d, ActuateTarget2D,
-    EaseMode, IkTrack2DSpec, Keyframe2DSpec, PolicyMlp, WalkCycle2DConfig,
+    compose_pair_scene_2d, generate_actuate_2d, generate_crouch_walk_2d, generate_dodge_roll_2d,
+    generate_hit_react_2d, generate_idle_breathe_2d, generate_ik_track_multi_2d,
+    generate_jump_arc_2d, generate_jump_cycle_2d, generate_quadruped_gait_2d,
+    generate_ragdoll_death_2d, generate_run_cycle_2d, generate_simulate_2d,
+    generate_strafe_pack_2d, generate_swing_attack_2d, generate_walk_cycle_2d,
+    generate_wind_sway_2d, mirror_clip_2d, retarget_clip_3d_to_2d, rollout_rig2d_policy,
+    smooth_clip_spring_2d, transition_inertial_quintic_2d, ActuateTarget2D, EaseMode,
+    IkTrack2DSpec, Keyframe2DSpec, PolicyMlp, WalkCycle2DConfig,
 };
 use bonedry_solve::{
     resolve_clip_collisions_2d, simulate_cloth_2d, ClothSim2DConfig, CollisionResolveConfig2D,
@@ -101,7 +103,7 @@ pub(crate) fn is_2d_call(
     }
     if matches!(
         call.name.as_str(),
-        "pack_clips" | "mirror_clip" | "additive_layer" | "transition"
+        "pack_clips" | "mirror_clip" | "additive_layer" | "transition" | "pair_scene"
     ) {
         // Inspect first referenced clip variable in `env` to disambiguate 2D vs 3D standalone calls.
         let first_ref = get_pos_or_kw(&call.args, 0, "clips")
@@ -1754,6 +1756,65 @@ pub(crate) fn eval_call_2d(
             Ok(RuntimeVal::Rig2D(rig))
         }
 
+        "cloth_hair" | "cloth_hair_2d" => {
+            let mut rig = expect_rig_2d(input, "cloth_hair()")?;
+            let name = get_pos_or_kw(&call.args, 0, "name")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("ponytail")
+                .to_string();
+            let attach_name = get_kw(&call.args, "attach")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("head")
+                .to_string();
+            let attach_id = rig.link_id(&attach_name).unwrap_or(rig.root);
+            let attach_tf = rig.links[attach_id.0].rest_world;
+            let at = get_kw(&call.args, "at")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .map(|p| p * sc)
+                .unwrap_or(attach_tf.pos + Vec2::new(-0.08 * sc, 0.12 * sc));
+            let width = get_kw(&call.args, "width")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.14)
+                * sc;
+            let length = get_kw(&call.args, "length")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.45)
+                * sc;
+            let cols = get_kw(&call.args, "cols")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(3.0) as usize;
+            let rows = get_kw(&call.args, "rows")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(6.0) as usize;
+            let z_order = get_kw(&call.args, "z_order")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(1.0) as i32;
+            let col_rgb = parse_color_rgb(get_kw(&call.args, "color"))?.unwrap_or([0.28, 0.18, 0.10]);
+            rig.cloths.retain(|c| c.name != name);
+            rig.cloths.push(ClothGarment2D::make_hair_2d(
+                name,
+                attach_id,
+                attach_tf,
+                at,
+                width,
+                length,
+                cols,
+                rows,
+                z_order,
+                [col_rgb[0], col_rgb[1], col_rgb[2], 1.0],
+                ClothMaterial::hair(),
+            ));
+            Ok(RuntimeVal::Rig2D(rig))
+        }
+
         "cloth_sim" | "cloth_sim_2d" => {
             let RuntimeVal::ClipBuilder2D {
                 rig,
@@ -1986,8 +2047,42 @@ pub(crate) fn eval_call_2d(
                 (parent_id, off, 0.0)
             };
 
-            let (mesh, base_local, tip_local, offhand_grip_local) =
-                build_weapon_prop_2d(preset, &prop_name, scale, col_rgb)?;
+            // Support mounting any custom loaded .svg or assembly_2d part onto a socket, else procedural preset
+            let custom_mesh: Option<Arc<Mesh2D>> = env
+                .values()
+                .find_map(|v| match v {
+                    RuntimeVal::Assembly2D(parts) => parts
+                        .iter()
+                        .find(|p| p.name == preset)
+                        .and_then(|p| p.mesh.clone()),
+                    _ => None,
+                })
+                .or_else(|| engine.store.current.parts_2d.get(preset).cloned());
+
+            let (mesh, base_local, tip_local, offhand_grip_local) = if let Some(cm) = custom_mesh {
+                let mut m = (*cm).clone();
+                if (scale - 1.0).abs() > 1e-4 {
+                    for p in &mut m.positions {
+                        *p = *p * scale;
+                    }
+                    for o in &mut m.outline {
+                        *o = *o * scale;
+                    }
+                }
+                if let Some(c) = col_rgb {
+                    m.style.fill = [c[0], c[1], c[2], 1.0];
+                }
+                let bb = m.aabb();
+                let sz = bb.size();
+                let (b, t) = if sz.x >= sz.y {
+                    (Vec2::new(bb.min.x, 0.0), Vec2::new(bb.max.x, 0.0))
+                } else {
+                    (Vec2::new(0.0, bb.min.y), Vec2::new(0.0, bb.max.y))
+                };
+                (Arc::new(m), b, t, None)
+            } else {
+                build_weapon_prop_2d(preset, &prop_name, scale, col_rgb)?
+            };
             rig.equipped_props.retain(|p| p.name != prop_name);
             rig.equipped_props.push(EquippedProp2D {
                 name: prop_name,
@@ -2952,6 +3047,288 @@ pub(crate) fn eval_call_2d(
                     states,
                     transitions,
                 });
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "foot_lock" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("foot_lock() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let thresh = get_kw(&call.args, "thresh")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.05)
+                * sc;
+            if let Some(ref mut c) = clip {
+                apply_foot_lock_2d(&rig, c, thresh);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "polish_motion" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("polish_motion() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let passes = get_pos_or_kw(&call.args, 0, "passes")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(4.0) as usize;
+            if let Some(ref mut c) = clip {
+                apply_motion_polish_2d(&rig, c, passes);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "ragdoll_death" => {
+            let finalized = finalize_clip_builder_2d(input);
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                fps,
+                lint_cfg: lc,
+                clip: Some(src_clip),
+                ..
+            } = finalized
+            else {
+                return Err("ragdoll_death() requires a 2D clip pipeline".into());
+            };
+            let trig = get_kw(&call.args, "at")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.15);
+            let extra_dur = get_kw(&call.args, "duration")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.85);
+            let impulse = get_kw(&call.args, "impulse")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .unwrap_or(Vec2::new(-2.8, 1.5));
+            let out_name = get_kw(&call.args, "name")
+                .map(|v| v.as_str())
+                .transpose()?
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("{name}_ragdoll"));
+            let rd = generate_ragdoll_death_2d(&rig, &src_clip, trig, extra_dur, impulse, out_name.clone());
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name: out_name,
+                duration: rd.duration,
+                fps,
+                looped: false,
+                actuates: Vec::new(),
+                ik_tracks: Vec::new(),
+                keyframes: Vec::new(),
+                draw_orders: Vec::new(),
+                clip: Some(rd),
+                lint_cfg: lc,
+            })
+        }
+
+        "pair_scene" => {
+            let a_name = get_pos_or_kw(&call.args, 0, "a")
+                .ok_or("pair_scene() requires clip A")?
+                .as_str()?;
+            let b_name = get_pos_or_kw(&call.args, 1, "b")
+                .ok_or("pair_scene() requires clip B")?
+                .as_str()?;
+            let (rig_a, clip_a) = match env.get(a_name) {
+                Some(RuntimeVal::ClipBuilder2D { rig, clip: Some(c), .. }) => (rig.clone(), c.clone()),
+                _ => return Err(format!("pair_scene(): 2D clip '{a_name}' not found")),
+            };
+            let (rig_b, clip_b) = match env.get(b_name) {
+                Some(RuntimeVal::ClipBuilder2D { rig, clip: Some(c), .. }) => (rig.clone(), c.clone()),
+                _ => return Err(format!("pair_scene(): 2D clip '{b_name}' not found")),
+            };
+            let off_a = get_kw(&call.args, "offset_a")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .unwrap_or(Vec2::new(-0.55, 0.0))
+                * sc;
+            let off_b = get_kw(&call.args, "offset_b")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .unwrap_or(Vec2::new(0.65, 0.0))
+                * sc;
+            let flip_a = get_kw(&call.args, "flip_a")
+                .map(|v| v.as_bool())
+                .transpose()?
+                .unwrap_or(false);
+            let flip_b = get_kw(&call.args, "flip_b")
+                .map(|v| v.as_bool())
+                .transpose()?
+                .unwrap_or(true);
+            let sync_hb = get_kw(&call.args, "sync_hitbox")
+                .map(|v| v.as_bool())
+                .transpose()?
+                .unwrap_or(true);
+            let sname = get_kw(&call.args, "name")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("pair_scene_2d")
+                .to_string();
+            let (rig, clip) = compose_pair_scene_2d(
+                &rig_a, &clip_a, off_a, flip_a, &rig_b, &clip_b, off_b, flip_b, sync_hb, sname.clone(),
+            );
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name: sname,
+                duration: clip.duration,
+                fps: clip.fps,
+                looped: false,
+                actuates: Vec::new(),
+                ik_tracks: Vec::new(),
+                keyframes: Vec::new(),
+                draw_orders: Vec::new(),
+                clip: Some(clip),
+                lint_cfg: LintConfig::default(),
+            })
+        }
+
+        "blink_cycle" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("blink_cycle() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let interval = get_kw(&call.args, "interval")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(2.6);
+            let bdur = get_kw(&call.args, "duration")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.18);
+            let phase = get_kw(&call.args, "phase")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.25);
+            if let Some(ref mut c) = clip {
+                apply_blink_cycle_2d(c, interval, bdur, phase);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "lip_sync" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("lip_sync() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let text = get_pos_or_kw(&call.args, 0, "text")
+                .ok_or("lip_sync() requires text=\"...\"")?
+                .as_str()?;
+            let at = get_kw(&call.args, "at")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.05);
+            let cps = get_kw(&call.args, "cps")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(12.0);
+            if let Some(ref mut c) = clip {
+                apply_lip_sync_2d(c, text, at, cps);
             }
             Ok(RuntimeVal::ClipBuilder2D {
                 rig,
