@@ -1,22 +1,25 @@
 use crate::engine_2d::{eval_call_2d, finalize_clip_builder_2d, is_2d_call};
 use bonedry_bind::{
-    bake_twist_bones, bind_geodesic_voxel, bind_rigid_assembly, build_rootcause_tree_rig,
-    build_standard_biped_rig, recompute_rig_inertia, GvbConfig, PartInput, PartInput2D,
-    TwistBakeSpec,
+    bake_twist_bones, bind_geodesic_voxel, bind_rigid_assembly, build_chest_prop_3d,
+    build_door_prop_3d, build_rootcause_tree_rig, build_rope_3d, build_standard_biped_rig,
+    recompute_rig_inertia, GvbConfig, PartInput, PartInput2D, TwistBakeSpec,
 };
 use bonedry_core::dsl::{parse_program, Arg, CallExpr, PipeExpr, Stmt, Value};
 use bonedry_core::{
-    Axis, Clip, Clip2D, ClothGarment3D, ClothMaterial, DeformMode, DrawOrderEvent2D,
+    AnimEvent, Axis, Clip, Clip2D, ClothGarment3D, ClothMaterial, DeformMode, DrawOrderEvent2D,
     EqualityConstraint, EqualityConstraint2D, ExportArtifact, ExportContext, ExportContext2D,
-    JointKind, Link, LinkId, LinkTrack, LintReport, PistonSpec, Quat, Rig2D, RigGraph, SceneDomain,
-    SkinBinding, TendonSpec, Transform, TriMesh, TxStore, Vec3,
+    HitboxKind, HitboxWindow3D, JointKind, Link, LinkId, LinkTrack, LintReport, PistonSpec, Quat,
+    Rig2D, RigGraph, RootMotionMode, SceneDomain, SkinBinding, Socket3D, TendonSpec, Transform,
+    TriMesh, TxStore, Vec3,
 };
 use bonedry_export::{import_glb_bytes, AddonRegistry};
 use bonedry_lint::{lint_rig_and_clip, lint_rig_and_clip_2d, LintConfig};
 use bonedry_motion::{
-    apply_secondary_chain, build_humanoid_balance_rig, extract_joint_state_from_clip,
-    generate_actuate, generate_explode, generate_ik_track, generate_turntable, generate_walk_cycle,
-    generate_wind_sway, rollout_balance_policy, rollout_rig_policy, smooth_clip_spring,
+    apply_additive_layer_3d, apply_root_motion_3d, apply_secondary_chain,
+    build_humanoid_balance_rig, extract_joint_state_from_clip, generate_actuate, generate_explode,
+    generate_hit_react_3d, generate_idle_breathe_3d, generate_ik_track, generate_run_cycle_3d,
+    generate_swing_attack_3d, generate_turntable, generate_walk_cycle, generate_wind_sway,
+    mirror_clip_3d, rollout_balance_policy, rollout_rig_policy, smooth_clip_spring,
     transition_inertial_quintic, ActuateTarget, ActuateTarget2D, BalanceEpisodeTelemetry, EaseMode,
     ExplodeAxis, IkTrack2DSpec, IkTrackSpec, Keyframe2DSpec, PolicyMlp, RigEpisodeTelemetry,
     RigRlSpec, RigRolloutConfig, ShoveEvent, StrideWheelConfig, WindSwayConfig, BALANCE_ACT_DIM,
@@ -580,6 +583,8 @@ impl BoneDryEngine {
                     "ik_constraints": rig.ik_constraints.len(),
                     "path_constraints": rig.path_constraints.len(),
                     "skinned_meshes": rig.skinned_meshes.len(),
+                    "sockets": rig.sockets.len(),
+                    "cloths": rig.cloths.len(),
                 })
             });
             let clips: Vec<_> = self
@@ -595,6 +600,9 @@ impl BoneDryEngine {
                         "frames": c.num_frames(),
                         "looped": c.looped,
                         "max_loop_residual_m": c.max_loop_residual_m,
+                        "events": c.events.len(),
+                        "hitboxes": c.hitboxes.len(),
+                        "packed_clips": c.packed_clips.len(),
                     })
                 })
                 .collect();
@@ -643,7 +651,9 @@ impl BoneDryEngine {
                 "joints": joints,
                 "equalities": rig.equalities.len(),
                 "pistons": rig.pistons.len(),
-                "tendons": rig.tendons.len()
+                "tendons": rig.tendons.len(),
+                "sockets": rig.sockets.len(),
+                "cloths": rig.cloths.len(),
             })
         });
 
@@ -658,6 +668,9 @@ impl BoneDryEngine {
                     "duration": c.duration,
                     "fps": c.fps,
                     "frames": c.num_frames(),
+                    "events": c.events.len(),
+                    "hitboxes": c.hitboxes.len(),
+                    "packed_clips": c.packed_clips.len(),
                     "looped": c.looped,
                     "max_loop_residual_m": c.max_loop_residual_m
                 })
@@ -834,7 +847,7 @@ impl BoneDryEngine {
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
         // Route polymorphic 2D pipeline calls cleanly into `engine_2d`
-        if call.name != "units" && is_2d_call(call, &input) {
+        if call.name != "units" && is_2d_call(call, &input, env) {
             return eval_call_2d(
                 self,
                 call,
@@ -1141,6 +1154,96 @@ impl BoneDryEngine {
                     .transpose()?
                     .unwrap_or("balance_walker");
                 Ok(RuntimeVal::Rig(build_humanoid_balance_rig(name)))
+            }
+            "rope_3d" => {
+                let name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("rope");
+                let from = get_kw(&call.args, "from")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::new(-1.0, 0.0, 2.0))
+                    * sc;
+                let to = get_kw(&call.args, "to")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::new(1.0, 0.0, 2.0))
+                    * sc;
+                let segments = get_kw(&call.args, "segments")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(8.0) as usize;
+                let radius = get_kw(&call.args, "radius")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.028)
+                    * sc;
+                let pin_end = get_kw(&call.args, "pin_end")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(false);
+                Ok(RuntimeVal::Rig(build_rope_3d(name, from, to, segments, radius, pin_end)?))
+            }
+            "prop_chest" => {
+                let name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("chest");
+                Ok(RuntimeVal::Rig(build_chest_prop_3d(name)?))
+            }
+            "prop_door" => {
+                let name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("door");
+                Ok(RuntimeVal::Rig(build_door_prop_3d(name)?))
+            }
+            "socket" => {
+                let mut rig = expect_rig(input, "socket()")?;
+                let sname = get_pos_or_kw(&call.args, 0, "name")
+                    .ok_or("socket() requires name")?
+                    .as_str()?
+                    .to_string();
+                let parent_name = get_kw(&call.args, "parent")
+                    .or_else(|| get_kw(&call.args, "bone"))
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or(&rig.links[rig.root.0].name)
+                    .to_string();
+                let parent = rig
+                    .link_id(&parent_name)
+                    .ok_or_else(|| format!("socket '{sname}': unknown parent '{parent_name}'"))?;
+                let local_offset = get_kw(&call.args, "at")
+                    .or_else(|| get_kw(&call.args, "offset"))
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::ZERO)
+                    * sc;
+                let local_rot = get_kw(&call.args, "rot")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .map(|r| {
+                        Quat::from_euler_xyz(
+                            r.x.to_radians(),
+                            r.y.to_radians(),
+                            r.z.to_radians(),
+                        )
+                    })
+                    .unwrap_or(Quat::IDENTITY);
+                let scale = get_kw(&call.args, "scale")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::ONE);
+                rig.sockets.retain(|s| s.name != sname);
+                rig.sockets.push(Socket3D {
+                    name: sname,
+                    parent,
+                    local_offset,
+                    local_rot,
+                    scale,
+                });
+                Ok(RuntimeVal::Rig(rig))
             }
             "biped_rig" => {
                 let name = get_pos_or_kw(&call.args, 0, "name")
@@ -2494,6 +2597,485 @@ impl BoneDryEngine {
                     looped,
                     actuates,
                     clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "idle_breathe" => {
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    lint_cfg: lc,
+                    ..
+                } = input
+                else {
+                    return Err("idle_breathe() must follow animate()".into());
+                };
+                let amp = get_kw(&call.args, "amp")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(1.0);
+                let c = generate_idle_breathe_3d(&rig, name.clone(), duration, fps, amp);
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: c.duration,
+                    fps,
+                    looped: c.looped,
+                    actuates: Vec::new(),
+                    clip: Some(c),
+                    lint_cfg: lc,
+                })
+            }
+
+            "run_cycle" => {
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    fps,
+                    lint_cfg: lc,
+                    ..
+                } = input
+                else {
+                    return Err("run_cycle() must follow animate()".into());
+                };
+                let speed = get_kw(&call.args, "speed")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(3.2);
+                let stride = get_kw(&call.args, "stride")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(1.25)
+                    * sc;
+                let c = generate_run_cycle_3d(&rig, name.clone(), fps, speed, stride);
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: c.duration,
+                    fps,
+                    looped: c.looped,
+                    actuates: Vec::new(),
+                    clip: Some(c),
+                    lint_cfg: lc,
+                })
+            }
+
+            "swing_attack" => {
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    lint_cfg: lc,
+                    ..
+                } = input
+                else {
+                    return Err("swing_attack() must follow animate()".into());
+                };
+                let arm = get_kw(&call.args, "arm")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("right");
+                let damage = get_kw(&call.args, "damage")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(25.0);
+                let radius = get_kw(&call.args, "radius")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.22)
+                    * sc;
+                let c = generate_swing_attack_3d(&rig, name.clone(), duration, fps, arm, damage, radius);
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: c.duration,
+                    fps,
+                    looped: c.looped,
+                    actuates: Vec::new(),
+                    clip: Some(c),
+                    lint_cfg: lc,
+                })
+            }
+
+            "hit_react" => {
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    lint_cfg: lc,
+                    ..
+                } = input
+                else {
+                    return Err("hit_react() must follow animate()".into());
+                };
+                let dir = get_kw(&call.args, "dir")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::new(-1.0, 0.0, 0.0));
+                let strength = get_kw(&call.args, "strength")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(1.0);
+                let c = generate_hit_react_3d(&rig, name.clone(), duration, fps, dir, strength);
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: c.duration,
+                    fps,
+                    looped: c.looped,
+                    actuates: Vec::new(),
+                    clip: Some(c),
+                    lint_cfg: lc,
+                })
+            }
+
+            "mirror_clip" => {
+                let finalized = self.finalize_val(input);
+                let (rig, src_clip, lc) = match finalized {
+                    RuntimeVal::ClipBuilder {
+                        rig,
+                        clip: Some(c),
+                        lint_cfg: lc,
+                        ..
+                    } => (rig, c, lc),
+                    _ => {
+                        let cname = get_pos_or_kw(&call.args, 0, "clip")
+                            .ok_or("mirror_clip() requires a clip input or clip variable name")?
+                            .as_str()?;
+                        match env.get(cname) {
+                            Some(RuntimeVal::ClipBuilder {
+                                rig,
+                                clip: Some(c),
+                                lint_cfg: lc,
+                                ..
+                            }) => (rig.clone(), c.clone(), lc.clone()),
+                            _ => return Err(format!("mirror_clip(): 3D clip '{cname}' not found")),
+                        }
+                    }
+                };
+                let out_name = get_kw(&call.args, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| format!("{}_mirrored", src_clip.name));
+                let mirrored = mirror_clip_3d(&rig, &src_clip, out_name.clone());
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name: out_name,
+                    duration: mirrored.duration,
+                    fps: mirrored.fps,
+                    looped: mirrored.looped,
+                    actuates: Vec::new(),
+                    clip: Some(mirrored),
+                    lint_cfg: lc,
+                })
+            }
+
+            "additive_layer" => {
+                let finalized = self.finalize_val(input);
+                let (rig, base_clip, overlay_clip, lc) = match finalized {
+                    RuntimeVal::ClipBuilder {
+                        rig,
+                        clip: Some(base_c),
+                        lint_cfg: lc,
+                        ..
+                    } => {
+                        let ov_name = get_pos_or_kw(&call.args, 0, "overlay")
+                            .ok_or("additive_layer() requires overlay clip name")?
+                            .as_str()?;
+                        let ov_c = match env.get(ov_name) {
+                            Some(RuntimeVal::ClipBuilder { clip: Some(c), .. }) => c.clone(),
+                            _ => return Err(format!("additive_layer(): 3D clip '{ov_name}' not found")),
+                        };
+                        (rig, base_c, ov_c, lc)
+                    }
+                    _ => {
+                        let base_name = get_pos_or_kw(&call.args, 0, "base")
+                            .ok_or("additive_layer() requires base clip name")?
+                            .as_str()?;
+                        let ov_name = get_pos_or_kw(&call.args, 1, "overlay")
+                            .ok_or("additive_layer() requires overlay clip name")?
+                            .as_str()?;
+                        let (rig, base_c, lc) = match env.get(base_name) {
+                            Some(RuntimeVal::ClipBuilder {
+                                rig,
+                                clip: Some(c),
+                                lint_cfg: lc,
+                                ..
+                            }) => (rig.clone(), c.clone(), lc.clone()),
+                            _ => return Err(format!("additive_layer(): 3D clip '{base_name}' not found")),
+                        };
+                        let ov_c = match env.get(ov_name) {
+                            Some(RuntimeVal::ClipBuilder { clip: Some(c), .. }) => c.clone(),
+                            _ => return Err(format!("additive_layer(): 3D clip '{ov_name}' not found")),
+                        };
+                        (rig, base_c, ov_c, lc)
+                    }
+                };
+                let mask_names: Vec<String> = match get_kw(&call.args, "mask") {
+                    Some(v) => v
+                        .as_list()?
+                        .iter()
+                        .map(|x| x.as_str().map(ToOwned::to_owned))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    None => Vec::new(),
+                };
+                let mut mask_ids = Vec::with_capacity(mask_names.len());
+                for bn in &mask_names {
+                    if let Some(lid) = rig.link_id(bn) {
+                        mask_ids.push(lid);
+                    } else {
+                        return Err(format!("additive_layer(): unknown bone '{bn}'"));
+                    }
+                }
+                let weight = get_kw(&call.args, "weight")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(1.0);
+                let out_name = get_kw(&call.args, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .map(ToOwned::to_owned)
+                    .unwrap_or_else(|| format!("{}_{}", base_clip.name, overlay_clip.name));
+                let layered = apply_additive_layer_3d(
+                    &rig,
+                    &base_clip,
+                    &overlay_clip,
+                    &mask_ids,
+                    weight,
+                    out_name.clone(),
+                );
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name: out_name,
+                    duration: layered.duration,
+                    fps: layered.fps,
+                    looped: layered.looped,
+                    actuates: Vec::new(),
+                    clip: Some(layered),
+                    lint_cfg: lc,
+                })
+            }
+
+            "root_motion" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("root_motion() must follow a 3D clip stage".into());
+                };
+                let mode = match get_pos_or_kw(&call.args, 0, "mode")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                {
+                    None | Some("extract") => RootMotionMode::Extract,
+                    Some("in_place") | Some("inplace") => RootMotionMode::InPlace,
+                    Some("none") => RootMotionMode::None,
+                    Some(o) => return Err(format!("invalid root_motion mode '{o}'")),
+                };
+                if let Some(ref mut c) = clip {
+                    apply_root_motion_3d(&rig, c, mode);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "event" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("event() must follow a 3D clip stage".into());
+                };
+                let time = get_kw(&call.args, "at")
+                    .or_else(|| get_kw(&call.args, "time"))
+                    .ok_or("event() requires at=<seconds>")?
+                    .as_f64()?;
+                let ev_name = get_pos_or_kw(&call.args, 0, "name")
+                    .ok_or("event() requires name")?
+                    .as_str()?
+                    .to_string();
+                let value = get_kw(&call.args, "value")
+                    .map(|v| v.as_str().map(ToOwned::to_owned))
+                    .transpose()?;
+                if let Some(ref mut c) = clip {
+                    c.events.push(AnimEvent {
+                        time,
+                        name: ev_name,
+                        value,
+                    });
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "hitbox" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("hitbox() must follow a 3D clip stage".into());
+                };
+                let hb_name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("hitbox")
+                    .to_string();
+                let bone_name = get_kw(&call.args, "bone")
+                    .or_else(|| get_kw(&call.args, "parent"))
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or(&rig.links[rig.root.0].name)
+                    .to_string();
+                let bone = rig
+                    .link_id(&bone_name)
+                    .ok_or_else(|| format!("hitbox '{hb_name}': unknown bone '{bone_name}'"))?;
+                let start_time = get_kw(&call.args, "from")
+                    .or_else(|| get_kw(&call.args, "start"))
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.0);
+                let end_time = get_kw(&call.args, "to")
+                    .or_else(|| get_kw(&call.args, "end"))
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(duration);
+                let local_offset = get_kw(&call.args, "at")
+                    .or_else(|| get_kw(&call.args, "offset"))
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::ZERO)
+                    * sc;
+                let radius = get_kw(&call.args, "radius")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.20)
+                    * sc;
+                let damage = get_kw(&call.args, "damage")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(20.0);
+                let kind = match get_kw(&call.args, "kind").map(|v| v.as_str()).transpose()? {
+                    None | Some("hitbox") | Some("attack") => HitboxKind::Hitbox,
+                    Some("hurtbox") => HitboxKind::Hurtbox,
+                    Some("iframe") | Some("i_frame") | Some("invuln") => HitboxKind::IFrame,
+                    Some(o) => return Err(format!("invalid hitbox kind '{o}'")),
+                };
+                if let Some(ref mut c) = clip {
+                    c.hitboxes.push(HitboxWindow3D {
+                        name: hb_name,
+                        kind,
+                        bone,
+                        local_offset,
+                        radius,
+                        start_time,
+                        end_time,
+                        damage,
+                    });
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "pack_clips" => {
+                let finalized = self.finalize_val(input);
+                let list_val = get_pos_or_kw(&call.args, 0, "clips")
+                    .ok_or("pack_clips() requires a list of clips, e.g. pack_clips([idle, walk, run])")?
+                    .as_list()?;
+                let mut gathered: Vec<(RigGraph, Clip, LintConfig)> = Vec::new();
+                if let RuntimeVal::ClipBuilder {
+                    rig,
+                    clip: Some(c),
+                    lint_cfg: lc,
+                    ..
+                } = finalized
+                {
+                    gathered.push((rig, c, lc));
+                }
+                for item in list_val {
+                    let cname = item.as_str()?;
+                    match env.get(cname) {
+                        Some(RuntimeVal::ClipBuilder {
+                            rig,
+                            clip: Some(c),
+                            lint_cfg: lc,
+                            ..
+                        }) => gathered.push((rig.clone(), c.clone(), lc.clone())),
+                        _ => return Err(format!("pack_clips(): 3D clip '{cname}' not found")),
+                    }
+                }
+                if gathered.is_empty() {
+                    return Err("pack_clips(): at least one clip is required".into());
+                }
+                let (rig, mut primary, lc) = gathered.remove(0);
+                for (_, extra, _) in gathered {
+                    primary.packed_clips.push(extra);
+                }
+                let pname = primary.name.clone();
+                let pdur = primary.duration;
+                let pfps = primary.fps;
+                let ploop = primary.looped;
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name: pname,
+                    duration: pdur,
+                    fps: pfps,
+                    looped: ploop,
+                    actuates: Vec::new(),
+                    clip: Some(primary),
                     lint_cfg: lc,
                 })
             }

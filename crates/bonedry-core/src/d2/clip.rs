@@ -1,6 +1,7 @@
 use crate::d2::cloth::ClothTrack2D;
 use crate::d2::math::{Aabb2, Rot2, Transform2D, Vec2};
 use crate::d2::rig::Rig2D;
+use crate::gamedev::{AnimEvent, HitboxWindow2D, RootMotionMode, SlotSwap2D, SmearArc2D};
 use crate::rig::{JointId, LinkId};
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +48,19 @@ pub struct Clip2D {
     #[serde(default)]
     pub cloth_tracks: Vec<ClothTrack2D>,
     pub draw_order_events: Vec<DrawOrderEvent2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<AnimEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hitboxes: Vec<HitboxWindow2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slot_swaps: Vec<SlotSwap2D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub smear_arcs: Vec<SmearArc2D>,
+    #[serde(default)]
+    pub root_motion_mode: RootMotionMode,
+    /// Additional clips bundled via `pack_clips([...])` for multi-clip engine export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packed_clips: Vec<Clip2D>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -71,6 +85,12 @@ impl Clip2D {
             joint_tracks: Vec::new(),
             cloth_tracks: Vec::new(),
             draw_order_events: Vec::new(),
+            events: Vec::new(),
+            hitboxes: Vec::new(),
+            slot_swaps: Vec::new(),
+            smear_arcs: Vec::new(),
+            root_motion_mode: RootMotionMode::None,
+            packed_clips: Vec::new(),
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }
@@ -79,6 +99,17 @@ impl Clip2D {
     #[must_use]
     pub fn num_frames(&self) -> usize {
         self.times.len()
+    }
+
+    /// Return this clip plus any additional clips bundled via `pack_clips([...])`.
+    #[must_use]
+    pub fn all_clips(&self) -> Vec<&Clip2D> {
+        let mut out = Vec::with_capacity(1 + self.packed_clips.len());
+        out.push(self);
+        for c in &self.packed_clips {
+            out.push(c);
+        }
+        out
     }
 
     #[must_use]

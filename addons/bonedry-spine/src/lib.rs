@@ -287,9 +287,23 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
         })
         .collect();
 
-    // 4. Animations map (relative bone deltas from setup pose!)
+    // Emit 2D attachment sockets as Spine child bones
+    for sock in &rig.sockets {
+        let parent_name = &rig.links[sock.parent.0].name;
+        bones_json.push(json!({
+            "name": format!("socket_{}", sock.name),
+            "parent": parent_name,
+            "x": (sock.local_offset.x * ppu * 100.0).round() / 100.0,
+            "y": (sock.local_offset.y * ppu * 100.0).round() / 100.0,
+            "rotation": (sock.local_angle.to_degrees() * 100.0).round() / 100.0,
+        }));
+    }
+
+    // 4. Animations map (exports ALL clips in `pack_clips([...])` + native Spine events & deform timelines!)
     let mut animations = Map::new();
-    if let Some(c) = clip {
+    let mut events_defs = Map::new();
+    if let Some(primary_clip) = clip {
+        for c in primary_clip.all_clips() {
         let mut bones_anim = Map::new();
         let n = c.num_frames();
         for &lid in &bone_order {
@@ -375,6 +389,38 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
         let mut anim_obj = Map::new();
         anim_obj.insert("bones".into(), Value::Object(bones_anim));
 
+        // Native Spine 4.2 `events` timeline
+        if !c.events.is_empty() {
+            let mut ev_keys = Vec::with_capacity(c.events.len());
+            for ev in &c.events {
+                events_defs.entry(ev.name.clone()).or_insert_with(|| json!({}));
+                let mut item = Map::new();
+                item.insert("time".into(), json!(ev.time));
+                item.insert("name".into(), json!(ev.name));
+                if let Some(ref val) = ev.value {
+                    item.insert("string".into(), json!(val));
+                }
+                ev_keys.push(Value::Object(item));
+            }
+            anim_obj.insert("events".into(), Value::Array(ev_keys));
+        }
+
+        // Native Spine 4.2 slot attachment swap timelines (`SlotSwap2D`)
+        if !c.slot_swaps.is_empty() {
+            let mut slots_anim: HashMap<String, Vec<Value>> = HashMap::new();
+            for sw in &c.slot_swaps {
+                slots_anim
+                    .entry(sw.slot.clone())
+                    .or_default()
+                    .push(json!({ "time": sw.time, "name": sw.attachment }));
+            }
+            let mut s_map = Map::new();
+            for (slot, keys) in slots_anim {
+                s_map.insert(slot, json!({ "attachment": keys }));
+            }
+            anim_obj.insert("slots".into(), Value::Object(s_map));
+        }
+
         // Native Spine 4.2 `deform` timelines for 2D XPBD cloth garments
         if !rig.cloths.is_empty() && !c.cloth_tracks.is_empty() {
             let mut slot_deforms = Map::new();
@@ -432,6 +478,7 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
             anim_obj.insert("drawOrder".into(), Value::Array(do_keys));
         }
         animations.insert(c.name.clone(), Value::Object(anim_obj));
+        }
     }
 
     let doc = json!({
@@ -445,6 +492,7 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
         "slots": slots_json,
         "ik": ik_json,
         "transform": transform_json,
+        "events": events_defs,
         "skins": [
             {
                 "name": "default",

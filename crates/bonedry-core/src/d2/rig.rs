@@ -1,5 +1,6 @@
 use crate::d2::cloth::ClothGarment2D;
 use crate::d2::math::{angle_diff, Rot2, Transform2D, Vec2};
+use crate::gamedev::Socket2D;
 use crate::d2::shape::{Mesh2D, Shape2D};
 use crate::rig::{JointId, LinkId};
 use serde::{Deserialize, Serialize};
@@ -259,6 +260,9 @@ pub struct Rig2D {
     /// 2D XPBD cloth garments (flared capes, skirts, scarves, banners) attached to rig links.
     #[serde(default)]
     pub cloths: Vec<ClothGarment2D>,
+    /// Named 2D weapon/prop/VFX attachment sockets bound to rig links.
+    #[serde(default)]
+    pub sockets: Vec<Socket2D>,
 }
 
 impl Rig2D {
@@ -281,6 +285,7 @@ impl Rig2D {
             contact_excludes: Vec::new(),
             skinned_meshes: Vec::new(),
             cloths: Vec::new(),
+            sockets: Vec::new(),
         }
     }
 

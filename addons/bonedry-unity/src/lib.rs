@@ -265,6 +265,20 @@ pub fn emit_unity_2d_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>,
         })
         .collect();
 
+    let sockets: Vec<_> = rig
+        .sockets
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "name": s.name,
+                "parent": rig.links.get(s.parent.0).map(|l| l.name.as_str()).unwrap_or(""),
+                "localOffset": [s.local_offset.x, s.local_offset.y],
+                "localAngleDeg": s.local_angle.to_degrees(),
+            })
+        })
+        .collect();
+    let clips: Vec<_> = clip.map(|c| c.all_clips()).unwrap_or_default();
+
     let doc = serde_json::json!({
         "engine": "Unity2D",
         "package": "com.unity.2d.animation",
@@ -272,10 +286,12 @@ pub fn emit_unity_2d_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>,
         "pixelsPerUnit": rig.ppu,
         "rig": rig.name,
         "bones": bones,
+        "sockets": sockets,
         "joints2D": hinge_joints_2d,
         "spriteSkins": sprite_skins,
         "ikSolvers2D": rig.ik_constraints,
         "clip": clip,
+        "clips": clips,
     });
     serde_json::to_vec_pretty(&doc).map_err(|e| format!("failed to serialize .unity2d.json: {e}"))
 }

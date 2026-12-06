@@ -940,6 +940,11 @@ pub fn rollout_balance_policy(
         link_tracks: tracks,
         joint_tracks: Vec::new(),
         cloth_tracks: Vec::new(),
+        events: Vec::new(),
+        hitboxes: Vec::new(),
+        smear_arcs: Vec::new(),
+        root_motion_mode: bonedry_core::RootMotionMode::None,
+        packed_clips: Vec::new(),
         max_loop_residual_m: 0.0,
         peak_joint_torques: Vec::new(),
     };

@@ -1,5 +1,6 @@
 pub mod balance_rl;
 pub mod d2;
+pub mod gamedev;
 pub mod inertialize;
 pub mod locomotion;
 pub mod procedural;
@@ -13,12 +14,18 @@ pub use balance_rl::{
     BALANCE_ACT_DIM, BALANCE_OBS_DIM,
 };
 pub use d2::{
-    apply_keyframes_2d, apply_secondary_chain_2d, apply_squash_stretch_2d, blend_rig2d_policy,
-    generate_actuate_2d, generate_ik_track_2d, generate_ik_track_multi_2d, generate_jump_cycle_2d,
-    generate_simulate_2d,
-    generate_walk_cycle_2d, generate_wind_sway_2d, rollout_rig2d_policy, smooth_clip_spring_2d,
-    spring_decay_vec2, spring_follow_angle, spring_follow_vec2, transition_inertial_quintic_2d,
-    ActuateTarget2D, IkTrack2DSpec, Keyframe2DSpec, RigRl2DEnv, RigRl2DSpec, WalkCycle2DConfig,
+    apply_additive_layer_2d, apply_keyframes_2d, apply_root_motion_2d, apply_secondary_chain_2d,
+    apply_squash_stretch_2d, blend_rig2d_policy, generate_actuate_2d, generate_hit_react_2d,
+    generate_idle_breathe_2d, generate_ik_track_2d, generate_ik_track_multi_2d,
+    generate_jump_cycle_2d, generate_run_cycle_2d, generate_simulate_2d, generate_swing_attack_2d,
+    generate_walk_cycle_2d, generate_wind_sway_2d, mirror_clip_2d, rollout_rig2d_policy,
+    smooth_clip_spring_2d, spring_decay_vec2, spring_follow_angle, spring_follow_vec2,
+    transition_inertial_quintic_2d, ActuateTarget2D, IkTrack2DSpec, Keyframe2DSpec, RigRl2DEnv,
+    RigRl2DSpec, WalkCycle2DConfig,
+};
+pub use gamedev::{
+    apply_additive_layer_3d, apply_root_motion_3d, generate_hit_react_3d,
+    generate_idle_breathe_3d, generate_run_cycle_3d, generate_swing_attack_3d, mirror_clip_3d,
 };
 pub use rig_rl::{
     extract_joint_state_from_clip, rollout_rig_policy, RigEpisodeTelemetry, RigFrameTelemetry,

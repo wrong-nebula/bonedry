@@ -127,3 +127,10 @@ python3 rl/train_puffer_rig.py --env-py arm.puffer.py --out examples/policies/fo
 | `.unity2d.json` | `bonedry-unity` | Unity 2D Animation Package skeleton, weights & clip JSON |
 | `.puffer2d.py` | `bonedry-puffer` | PufferLib 2D C-ABI (`bonedry_puffer_rig2d_*`) vectorized RL env |
 | `.bd2d.json` | `core.bd2d_json` | Lossless canonical BoneDry 2D Rig + Clip JSON |
+
+## Gamedev Character Packs, Combat Layering & Hot-Reload
+
+- **Multi-clip bundles:** Author clips (`idle_breathe`, `walk_cycle`, `run_cycle`, `swing_attack`, `hit_react`, `mirror_clip`, `additive_layer`) and pack them via `pack_clips([primary, clip2, ...])` to export multi-animation `.glb`, `.spine.json`, `.godot2d.tscn`, and `.unity2d.json` in one call.
+- **Gameplay metadata:** Attach `socket("weapon_R", parent="forearm_R", at=...)`, `root_motion("extract"|"in_place")`, `event("vfx_slash", at=0.28)`, `hitbox("slash", bone="forearm_R", from=0.18, to=0.35, radius=0.24, damage=30, kind="hitbox"|"hurtbox"|"iframe")`, and 2D `swap_slot("slot_head", at=0.16, attachment="battle_cry")`.
+- **Interactive props & ropes:** `rope_3d`, `rope_2d` (`pin_end=true` for suspension bridges), `prop_chest`, `prop_chest_2d`, `prop_door`, `prop_sign`.
+- **Hot-reload into Godot/Unity/UE5:** `bonedry watch --strict --out Assets/hero.glb --out Assets/hero.png hero.bd`.

@@ -1,4 +1,5 @@
 use crate::cloth::ClothTrack3D;
+use crate::gamedev::{AnimEvent, HitboxWindow3D, RootMotionMode, SmearArc3D};
 use crate::math::{Aabb, Quat, Transform, Vec3};
 use crate::rig::{JointId, LinkId, RigGraph};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,17 @@ pub struct Clip {
     pub joint_tracks: Vec<JointTrack>,
     #[serde(default)]
     pub cloth_tracks: Vec<ClothTrack3D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<AnimEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hitboxes: Vec<HitboxWindow3D>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub smear_arcs: Vec<SmearArc3D>,
+    #[serde(default)]
+    pub root_motion_mode: RootMotionMode,
+    /// Additional clips bundled via `pack_clips([...])` for multi-clip engine export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packed_clips: Vec<Clip>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -52,6 +64,11 @@ impl Clip {
             link_tracks: Vec::new(),
             joint_tracks: Vec::new(),
             cloth_tracks: Vec::new(),
+            events: Vec::new(),
+            hitboxes: Vec::new(),
+            smear_arcs: Vec::new(),
+            root_motion_mode: RootMotionMode::None,
+            packed_clips: Vec::new(),
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }
@@ -59,6 +76,16 @@ impl Clip {
 
     pub fn num_frames(&self) -> usize {
         self.times.len()
+    }
+
+    /// Return this clip plus any additional clips bundled via `pack_clips([...])`.
+    pub fn all_clips(&self) -> Vec<&Clip> {
+        let mut out = Vec::with_capacity(1 + self.packed_clips.len());
+        out.push(self);
+        for c in &self.packed_clips {
+            out.push(c);
+        }
+        out
     }
 
     pub fn sample_link_pose(&self, link_id: LinkId, t: f64) -> Option<Transform> {

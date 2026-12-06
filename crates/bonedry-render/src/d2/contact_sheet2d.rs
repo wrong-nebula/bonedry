@@ -2,8 +2,8 @@
 
 use crate::contact_sheet::ContactSheetConfig;
 use crate::d2::raster2d::{
-    collect_hits_at_time_2d, compute_framing_aabb_2d, render_rig_frame_2d, sample_cloth_verts_2d,
-    Canvas2D, Frame2DRenderOpts, OrthoCamera2D,
+    collect_hits_at_time_2d, compute_framing_aabb_2d, render_gamedev_overlays_2d,
+    render_rig_frame_2d, sample_cloth_verts_2d, Canvas2D, Frame2DRenderOpts, OrthoCamera2D,
 };
 use crate::png::encode_rgb_png;
 use bonedry_core::{Clip2D, LintReport, Rig2D};
@@ -73,6 +73,9 @@ pub fn render_contact_sheet_2d_png(
                 ssaa: ss,
             },
         );
+        if cfg.draw_bones {
+            render_gamedev_overlays_2d(&mut canvas, &cam, rig, clip, &poses, t, ss);
+        }
 
         let tile_rgb = canvas.downsample_box_rgb(ss);
         let col = tile_idx % cfg.cols;

@@ -3,6 +3,7 @@ pub mod clip;
 pub mod cloth;
 pub mod d2;
 pub mod dsl;
+pub mod gamedev;
 pub mod math;
 pub mod mesh;
 pub mod rig;
@@ -14,6 +15,10 @@ pub use addon::{
 };
 pub use clip::{Clip, JointTrack, LinkTrack};
 pub use cloth::{ClothGarment3D, ClothMaterial, ClothPin3D, ClothTrack3D};
+pub use gamedev::{
+    AnimEvent, HitboxKind, HitboxWindow2D, HitboxWindow3D, RootMotionMode, SlotSwap2D, SmearArc2D,
+    SmearArc3D, Socket2D, Socket3D,
+};
 pub use d2::{
     Aabb2, Clip2D, ClothGarment2D, ClothPin2D, ClothTrack2D, DeformMode2D, DrawOrderEvent2D,
     EqualityConstraint2D, IkConstraint2D, IkSolver2DKind, Joint2D, JointKind2D, JointTrack2D,

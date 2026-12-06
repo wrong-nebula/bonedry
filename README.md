@@ -107,6 +107,18 @@ python3 rl/train_puffer_rig.py --env-py examples/forma_planner/arm.puffer.py --o
   - **2D IK & Skinning:** Analytic 2-bone IK (softness + stretch), FABRIK, simultaneous multi-effector 2D SDLS Jacobian IK, 2D path IK, biharmonic/heat-diffusion weighted 2D mesh skinning (`bind_skin` with CoR / Dual-Complex / LBS), and SVG vector import (`M/L/H/V/C/S/Q/T/A/Z` + `<g>` style/transform inheritance).
   - **2D Rendering & Game-Engine Exporters:** Zero-GPU 2×2-SSAA 8-frame `.png` contact sheets (with HUD timestamps, rotating wheel rims, and live IK crosshairs), 1600×1120 2D `.telemetry.png` sheets, transparent `.spritesheet.png` + `.atlas.json`, crisp `.svg` & SMIL-animated `.anim.svg` (including deformed `SkinnedMesh2D` points), **Spine 4.2 (`.spine.json`)**, **Godot 4 2D (`.godot2d.tscn` `Skeleton2D` + weighted `Polygon2D` + `SkeletonModificationStack2D`)**, **Unity 2D (`.unity2d.json`)**, **PufferLib 2D (`.puffer2d.py` at `2.51M` raw C-ABI steps/sec, trained `48 KB` PPO policy `4.7% → 82.8%` via [`rl/train_puffer_2d.py`](rl/train_puffer_2d.py))**, `.bd2d.json`, and 2D↔3D `extrude_3d` / `project_2d` bridges.
   - **3D & 2D XPBD Clothing Physics (`cloth_cape`, `cloth_skirt`, `cloth_panel`, `cloth_sim`):** Müller/Macklin XPBD cloth simulation with structural stretch + cross-hinge bending + 2D area preservation, aerodynamic drag/lift + wind gusts + walk slipstream, character body-capsule & ground collisions with Coulomb friction, seamless periodic loop warm-up, double-sided 3D/2D software rendering, and animated exports to OpenUSD `points.timeSamples` (`.usda`), glTF 2.0 morph targets (`.glb`), Spine 4.2 `deform` timelines (`.spine.json`), Godot 4 `Polygon2D` tracks (`.godot2d.tscn`), and SMIL `.anim.svg`.
+  - **Game-Ready Multi-Clip Packs, Combat Primitives, Sockets, Hitboxes & Props (3D & 2D):**
+    - Bundle full character animation sets with `pack_clips([slash, idle, walk, run])`, attach engine sockets (`socket(...)` → UE5/glTF `SOCKET_*`, Godot `Marker2D`, Spine socket bones), extract or zero root motion (`root_motion("extract"|"in_place")`), and author gameplay `event(...)`, `hitbox(...)` (`hitbox`/`hurtbox`/`iframe` → Godot `Area2D` + `monitoring` tracks, glTF `extras.bonedry`, Spine native `events`), and 2D `swap_slot(...)` timelines.
+    - Action & layering motion library: `idle_breathe`, `run_cycle`, `swing_attack` (4-beat anticipation/strike/hitstop/recovery with auto hitbox, events, and rendered 2D/3D golden weapon smear ribbons), `hit_react` (+ i-frames), `mirror_clip`, and masked subtree `additive_layer` (e.g. upper-body sword slash layered onto lower-body run).
+    - Interactive world props & XPBD ropes (`rope_3d`, `rope_2d`, `prop_chest`, `prop_chest_2d`, `prop_door`, `prop_sign`), live hot-reload CLI (`bonedry watch --out ... script.bd`), and an interactive **Live 3D Orbit & Clip Player** in `web/index.html`.
+
+<p align="center">
+  <img src="assets/readme_3d_combat_hero.png" alt="BoneDry 3D Combat Hero: Upper-Body Sword Slash Layered onto Run + Weapon Smear Fan + XPBD Cloth Cape rendered in pure Rust" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/readme_2d_combat_pack.png" alt="BoneDry 2D Combat Pack: Weapon Socket, Active Hitbox Ring, Golden Smear Trail & XPBD Cloak rendered in pure Rust" width="100%" />
+</p>
 
 <p align="center">
   <img src="assets/readme_3d_cloth_cape.png" alt="BoneDry 3D XPBD Cloth Physics: Double-Sided Billowing Cape with Body Capsule Collision rendered in pure Rust" width="100%" />

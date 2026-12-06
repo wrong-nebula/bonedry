@@ -516,6 +516,79 @@ pub fn render_rig_frame_2d(
     }
 }
 
+/// Render gamedev overlays on a 2D canvas: sockets (cyan diamond), active weapon smear arcs, and active hitboxes/i-frames.
+pub fn render_gamedev_overlays_2d(
+    canvas: &mut Canvas2D,
+    cam: &OrthoCamera2D,
+    rig: &Rig2D,
+    clip: Option<&Clip2D>,
+    poses: &[Transform2D],
+    t: f64,
+    ssaa: usize,
+) {
+    let ss = ssaa.max(1) as f64;
+    // 1. Named attachment sockets (cyan diamond markers)
+    for sock in &rig.sockets {
+        let p = cam.project(poses[sock.parent.0].transform_point(sock.local_offset));
+        let d = 4.5 * ss;
+        let col = [62, 212, 232, 235];
+        canvas.draw_segment((p.0, p.1 - d), (p.0 + d, p.1), 1.0 * ss, col);
+        canvas.draw_segment((p.0 + d, p.1), (p.0, p.1 + d), 1.0 * ss, col);
+        canvas.draw_segment((p.0, p.1 + d), (p.0 - d, p.1), 1.0 * ss, col);
+        canvas.draw_segment((p.0 - d, p.1), (p.0, p.1 - d), 1.0 * ss, col);
+    }
+
+    let Some(c) = clip else { return };
+
+    // 2. Procedural weapon smear arcs during active strike window
+    for sm in &c.smear_arcs {
+        if t >= sm.start_time - 1e-4 && t <= sm.end_time + 0.04 {
+            let trail_start = sm.start_time.max(t - 0.14);
+            let trail_end = t.min(sm.end_time);
+            if trail_end <= trail_start + 1e-5 {
+                continue;
+            }
+            let steps = 8usize;
+            let mut bases = Vec::with_capacity(steps + 1);
+            let mut tips = Vec::with_capacity(steps + 1);
+            for k in 0..=steps {
+                let tk = trail_start + (trail_end - trail_start) * (k as f64) / (steps as f64);
+                let tf = c.sample_link_pose(sm.bone, tk).unwrap_or(poses[sm.bone.0]);
+                bases.push(cam.project(tf.transform_point(sm.base_local)));
+                tips.push(cam.project(tf.transform_point(sm.tip_local)));
+            }
+            for k in 0..steps {
+                let alpha = (((k + 1) as f32) / (steps as f32)) * sm.color[3];
+                let col = color_f32_to_u8([sm.color[0], sm.color[1], sm.color[2], alpha]);
+                canvas.fill_triangle(bases[k], tips[k], tips[k + 1], col);
+                canvas.fill_triangle(bases[k], tips[k + 1], bases[k + 1], col);
+            }
+        }
+    }
+
+    // 3. Active combat hitboxes / hurtboxes / i-frames
+    for hb in &c.hitboxes {
+        if t >= hb.start_time - 1e-4 && t <= hb.end_time + 1e-4 {
+            let center = cam.project(poses[hb.bone.0].transform_point(hb.local_offset));
+            let r_px = (hb.radius * cam.scale_px_per_m).max(6.0 * ss);
+            let (fill_c, ring_c) = match hb.kind {
+                bonedry_core::HitboxKind::Hitbox => ([242, 68, 52, 64], [248, 72, 54, 230]),
+                bonedry_core::HitboxKind::Hurtbox => ([244, 198, 54, 52], [246, 200, 56, 220]),
+                bonedry_core::HitboxKind::IFrame => ([68, 206, 240, 58], [72, 212, 245, 225]),
+            };
+            canvas.draw_circle(center.0, center.1, r_px, fill_c);
+            let segs = 20usize;
+            for k in 0..segs {
+                let a0 = 2.0 * std::f64::consts::PI * (k as f64) / (segs as f64);
+                let a1 = 2.0 * std::f64::consts::PI * ((k + 1) as f64) / (segs as f64);
+                let p0 = (center.0 + r_px * a0.cos(), center.1 + r_px * a0.sin());
+                let p1 = (center.0 + r_px * a1.cos(), center.1 + r_px * a1.sin());
+                canvas.draw_segment(p0, p1, 1.1 * ss, ring_c);
+            }
+        }
+    }
+}
+
 /// Helper to compute union swept world AABB for a `Rig2D` with optional `Clip2D`.
 #[must_use]
 pub fn compute_framing_aabb_2d(rig: &Rig2D, clip: Option<&Clip2D>) -> Aabb2 {

@@ -508,12 +508,38 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         }
     }
 
+    // Export named attachment sockets (`SOCKET_<name>`) parented to their owning link node
+    for sock in &rig.sockets {
+        let Some(&p_node) = link_node_idx.get(sock.parent.0) else {
+            continue;
+        };
+        let t_y = z_up_to_gltf_vec3(sock.local_offset).to_f32_array();
+        let r_y = z_up_to_gltf_quat(sock.local_rot).normalize().to_xyzw_f32();
+        let s_y = [sock.scale.x as f32, sock.scale.z as f32, sock.scale.y as f32];
+        let s_node = nodes.len();
+        nodes.push(json!({
+            "name": format!("SOCKET_{}", sock.name),
+            "translation": t_y,
+            "rotation": r_y,
+            "scale": s_y,
+            "extras": { "bonedry_socket": true }
+        }));
+        if let Some(arr) = nodes[p_node].get_mut("children").and_then(|v| v.as_array_mut()) {
+            arr.push(json!(s_node));
+        } else {
+            nodes[p_node]["children"] = json!([s_node]);
+        }
+    }
+
     nodes[0]["children"] = json!(root_children);
 
-    // Optional baked animation clip (with automatic hemisphere continuity enforcement)
+    // Optional baked animation clip(s) — exports ALL clips in `pack_clips([...])` + gameplay events/hitboxes!
     let mut animations: Vec<Value> = Vec::new();
-    if let Some(c) = clip {
-        if !c.times.is_empty() && !c.link_tracks.is_empty() {
+    if let Some(primary_clip) = clip {
+        for (clip_idx, c) in primary_clip.all_clips().into_iter().enumerate() {
+            if c.times.is_empty() || c.link_tracks.is_empty() {
+                continue;
+            }
             let times_f32: Vec<f32> = c.times.iter().map(|&t| t as f32).collect();
             let time_acc = bin.push_f32_scalars(&times_f32, true);
             let mut samplers: Vec<Value> = Vec::new();
@@ -568,25 +594,37 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
                 }));
             }
 
-            for (c_node_idx, _k_targets, w_flat) in &cloth_morph_tracks {
-                let w_acc = bin.push_f32_scalars(w_flat, false);
-                let s_w = samplers.len();
-                samplers.push(json!({
-                    "input": time_acc,
-                    "interpolation": "LINEAR",
-                    "output": w_acc
-                }));
-                channels.push(json!({
-                    "sampler": s_w,
-                    "target": { "node": *c_node_idx, "path": "weights" }
-                }));
+            if clip_idx == 0 {
+                for (c_node_idx, _k_targets, w_flat) in &cloth_morph_tracks {
+                    let w_acc = bin.push_f32_scalars(w_flat, false);
+                    let s_w = samplers.len();
+                    samplers.push(json!({
+                        "input": time_acc,
+                        "interpolation": "LINEAR",
+                        "output": w_acc
+                    }));
+                    channels.push(json!({
+                        "sampler": s_w,
+                        "target": { "node": *c_node_idx, "path": "weights" }
+                    }));
+                }
             }
 
-            animations.push(json!({
+            let mut anim_json = json!({
                 "name": c.name,
                 "samplers": samplers,
                 "channels": channels
-            }));
+            });
+            if !c.events.is_empty() || !c.hitboxes.is_empty() {
+                anim_json["extras"] = json!({
+                    "bonedry": {
+                        "root_motion": c.root_motion_mode,
+                        "events": c.events,
+                        "hitboxes": c.hitboxes,
+                    }
+                });
+            }
+            animations.push(anim_json);
         }
     }
 

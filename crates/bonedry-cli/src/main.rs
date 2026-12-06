@@ -5,13 +5,16 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 fn print_usage() {
     eprintln!(
-        "BoneDry 0.1.0 — Headless Rigging, Kinematics & Procedural Animation Engine\n\
+        "BoneDry 0.2.0 — Headless Rigging, Kinematics & Procedural Animation Engine\n\
          Usage:\n\
          \tbonedry spec [--gbnf]\n\
          \tbonedry eval [--strict] [--json] [--in <mesh.glb | ->] [-e <code>] [--out <path | -> ...] [--format <glb|png|mjcf|urdf|usda>] [script.bd | -]\n\
+         \tbonedry watch [--strict] [--interval <ms>] [--once] [--in <mesh.glb>] [--out <path> ...] <script.bd>\n\
          \tbonedry inspect [--in <mesh.glb | ->] [-e <code>] [script.bd | -]\n\
          \tbonedry addons\n\
          \tbonedry mcp\n\
@@ -43,6 +46,115 @@ fn main() {
             if let Err(e) = mcp::run_stdio_mcp() {
                 eprintln!("mcp error: {e}");
                 process::exit(1);
+            }
+        }
+        "watch" => {
+            let mut strict = false;
+            let mut once = false;
+            let mut interval_ms: u64 = 150;
+            let mut outs: Vec<PathBuf> = Vec::new();
+            let mut in_mesh: Option<PathBuf> = None;
+            let mut script_path: Option<PathBuf> = None;
+
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--strict" => strict = true,
+                    "--once" => once = true,
+                    "--interval" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("--interval requires milliseconds");
+                            process::exit(1);
+                        }
+                        interval_ms = args[i].parse().unwrap_or(150).max(25);
+                    }
+                    "--in" | "-i" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("--in requires a file path");
+                            process::exit(1);
+                        }
+                        in_mesh = Some(PathBuf::from(&args[i]));
+                    }
+                    "--out" | "-o" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("--out requires a path");
+                            process::exit(1);
+                        }
+                        outs.push(PathBuf::from(&args[i]));
+                    }
+                    other => script_path = Some(PathBuf::from(other)),
+                }
+                i += 1;
+            }
+
+            let Some(script) = script_path else {
+                eprintln!("watch requires <script.bd>");
+                process::exit(1);
+            };
+            let base_dir = script
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(PathBuf::from);
+
+            let mut last_mtime: Option<SystemTime> = None;
+            let mut last_mesh_mtime: Option<SystemTime> = None;
+            eprintln!(
+                "[watch] watching {} (poll {} ms, outs={})",
+                script.display(),
+                interval_ms,
+                outs.len()
+            );
+
+            loop {
+                let cur_mtime = fs::metadata(&script).and_then(|m| m.modified()).ok();
+                let cur_mesh_mtime = in_mesh
+                    .as_ref()
+                    .and_then(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+                let changed = last_mtime.is_none()
+                    || cur_mtime != last_mtime
+                    || cur_mesh_mtime != last_mesh_mtime;
+
+                if changed {
+                    last_mtime = cur_mtime;
+                    last_mesh_mtime = cur_mesh_mtime;
+                    let t0 = Instant::now();
+                    match fs::read_to_string(&script) {
+                        Ok(code) => {
+                            let mut engine = BoneDryEngine::new();
+                            if let Some(ref mp) = in_mesh {
+                                if let Ok(bytes) = fs::read(mp) {
+                                    engine.mount_file("-", bytes.clone());
+                                    engine.mount_file(mp.to_string_lossy().to_string(), bytes);
+                                }
+                            }
+                            match engine.eval_script(&code, strict, &outs, base_dir.as_deref()) {
+                                Ok(out) => {
+                                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                                    println!(
+                                        "[watch] ok ({ms:.1} ms) links={} joints={} lint_clean={} exported={:?}",
+                                        out.links,
+                                        out.joints,
+                                        out.lint.is_none(),
+                                        out.exported
+                                    );
+                                }
+                                Err(e) => {
+                                    eprintln!("[watch] error: {e}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("[watch] read error for '{}': {e}", script.display());
+                        }
+                    }
+                    if once {
+                        break;
+                    }
+                }
+                thread::sleep(Duration::from_millis(interval_ms));
             }
         }
         "eval" | "inspect" => {

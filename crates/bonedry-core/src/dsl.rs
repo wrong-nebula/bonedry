@@ -83,7 +83,15 @@ Export (single-turn fused):
     | keyframe(time=0.5, link="b", at=(x,y), angle=deg, scale=(sx,sy), shear=(shx,shy)) | draw_order(time=0.5, order=[...])
     | policy_rollout("pol2d.bdpol.json", ...) | policy_blend("pol2d.bdpol.json", ...) | smooth(...) | avoid_collisions(...) | lint(swept_collision=true, skin_fold=true, foot_slide=true)
   2D<->3D Bridge: extrude_3d(depth=0.05) | project_2d(plane="xz"|"xy")
-  2D Exports: .png (8-frame 2D), .spritesheet.png (+ .atlas.json), .svg, .anim.svg, .bd2d.json, .spine.json, .godot2d.tscn, .unity2d.json, .puffer2d.py, .glb
+  Cloth (3D & 2D): cloth_cape(...) | cloth_skirt(...) | cloth_panel(...) | cloth_sim(wind=..., gust=..., substeps=8)
+  Gamedev (3D & 2D): socket("name", parent="bone", at=...) | idle_breathe(amp=1.0) | run_cycle(speed=3.2, stride=1.25)
+    | swing_attack(arm="right"|"left", damage=25, radius=0.22) | hit_react(dir=..., strength=1.0)
+    | mirror_clip(name=...) | additive_layer(overlay, mask=[...], weight=1.0) | root_motion("extract"|"in_place")
+    | event("name", at=0.2, value=...) | hitbox("name", bone="forearm_R", from=0.18, to=0.35, radius=0.22, damage=25, kind="hitbox"|"hurtbox"|"iframe")
+    | swap_slot("slot_head", at=0.2, attachment="blink") | pack_clips([idle, walk, run, attack])
+  Props & Ropes: rope_3d("r", from=..., to=..., segments=8, pin_end=false) | prop_chest("c") | prop_door("d")
+    | rope_2d("r", from=..., to=..., segments=8, pin_end=false) | prop_chest_2d("c") | prop_sign("s")
+  2D Exports: .png (8-frame 2D), .svg, .anim.svg, .bd2d.json, .spine.json, .godot2d.tscn, .unity2d.json, .puffer2d.py, .glb
 "#;
 
 /// GBNF grammar for constrained LLM decoding (`bonedry spec --gbnf`).

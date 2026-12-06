@@ -192,10 +192,29 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
 
     let mut out = String::with_capacity(6144);
     let has_ik = !rig.ik_constraints.is_empty();
+    let all_clips_vec: Vec<&bonedry_core::Clip2D> = clip.map(|c| c.all_clips()).unwrap_or_default();
+    let all_hitboxes: Vec<(String, LinkId, bonedry_core::Vec2, f64)> = {
+        let mut seen = std::collections::HashSet::new();
+        let mut list = Vec::new();
+        for c in &all_clips_vec {
+            for hb in &c.hitboxes {
+                if seen.insert(hb.name.clone()) {
+                    list.push((hb.name.clone(), hb.bone, hb.local_offset, hb.radius));
+                }
+            }
+        }
+        list
+    };
     let load_steps = 1
-        + usize::from(clip.is_some()) * 2
+        + if !all_clips_vec.is_empty() { 1 + all_clips_vec.len() } else { 0 }
+        + all_hitboxes.len()
         + if has_ik { 1 + rig.ik_constraints.len() } else { 0 };
     let _ = writeln!(out, "[gd_scene load_steps={load_steps} format=3]\n");
+
+    for (hbi, (_, _, _, rad)) in all_hitboxes.iter().enumerate() {
+        let _ = writeln!(out, "[sub_resource type=\"CircleShape2D\" id=\"HitboxShape_{hbi}\"]");
+        let _ = writeln!(out, "radius = {:.2}\n", rad * ppu);
+    }
 
     // Precompute Godot-space IK rest targets
     let mut ik_targets: Vec<(String, LinkId, bonedry_core::Vec2, bonedry_core::Vec2)> =
@@ -263,101 +282,136 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
         let _ = writeln!(out);
     }
 
-    if let Some(c) = clip {
-        let _ = writeln!(out, "[sub_resource type=\"Animation\" id=\"Animation_1\"]");
-        let _ = writeln!(out, "resource_name = \"{}\"", c.name);
-        let _ = writeln!(out, "length = {:.4}", c.duration);
-        let _ = writeln!(out, "loop_mode = {}", if c.looped { 1 } else { 0 });
-        let mut track_idx = 0usize;
-        let times_s: String = c
-            .times
-            .iter()
-            .map(|t| format!("{t:.4}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        for &lid in &order {
-            let Some(npath) = node_path.get(&lid) else { continue };
-            let n = c.num_frames();
-            let mut pos_vals = Vec::with_capacity(n);
-            let mut rot_vals = Vec::with_capacity(n);
-            for fi in 0..n {
-                let t = c.times[fi];
-                let w_tf = c.sample_link_pose(lid, t).unwrap_or(rig.links[lid.0].rest_world);
-                let local_tf = if let Some(&pid) = parent_of.get(&lid) {
-                    let p_tf = c.sample_link_pose(pid, t).unwrap_or(rig.links[pid.0].rest_world);
-                    p_tf.inverse().compose(&w_tf)
-                } else {
-                    w_tf
+    if !all_clips_vec.is_empty() {
+        let mut lib_entries = Vec::with_capacity(all_clips_vec.len());
+        for (ci, c) in all_clips_vec.iter().enumerate() {
+            let anim_id = format!("Animation_{}", ci + 1);
+            lib_entries.push(format!("\"{}\": SubResource(\"{anim_id}\")", c.name));
+            let _ = writeln!(out, "[sub_resource type=\"Animation\" id=\"{anim_id}\"]");
+            let _ = writeln!(out, "resource_name = \"{}\"", c.name);
+            let _ = writeln!(out, "length = {:.4}", c.duration);
+            let _ = writeln!(out, "loop_mode = {}", if c.looped { 1 } else { 0 });
+            let mut track_idx = 0usize;
+            let times_s: String = c
+                .times
+                .iter()
+                .map(|t| format!("{t:.4}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            for &lid in &order {
+                let Some(npath) = node_path.get(&lid) else { continue };
+                let n = c.num_frames();
+                let mut pos_vals = Vec::with_capacity(n);
+                let mut rot_vals = Vec::with_capacity(n);
+                for fi in 0..n {
+                    let t = c.times[fi];
+                    let w_tf = c.sample_link_pose(lid, t).unwrap_or(rig.links[lid.0].rest_world);
+                    let local_tf = if let Some(&pid) = parent_of.get(&lid) {
+                        let p_tf = c.sample_link_pose(pid, t).unwrap_or(rig.links[pid.0].rest_world);
+                        p_tf.inverse().compose(&w_tf)
+                    } else {
+                        w_tf
+                    };
+                    pos_vals.push(format!("Vector2({:.2}, {:.2})", local_tf.pos.x * ppu, -local_tf.pos.y * ppu));
+                    rot_vals.push(format!("{:.5}", -local_tf.rot.angle()));
+                }
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+                let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{npath}:position\")");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
+                    pos_vals.join(", ")
+                );
+                track_idx += 1;
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+                let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{npath}:rotation\")");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
+                    rot_vals.join(", ")
+                );
+                track_idx += 1;
+            }
+            for (target_node, tip_lid, tip_local, _) in &ik_targets {
+                let mut pos_vals = Vec::with_capacity(c.num_frames());
+                for &t in &c.times {
+                    let tip_tf = c
+                        .sample_link_pose(*tip_lid, t)
+                        .unwrap_or(rig.links[tip_lid.0].rest_world);
+                    let w = tip_tf.transform_point(*tip_local);
+                    pos_vals.push(format!("Vector2({:.2}, {:.2})", w.x * ppu, -w.y * ppu));
+                }
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+                let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{target_node}:position\")");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
+                    pos_vals.join(", ")
+                );
+                track_idx += 1;
+            }
+            for cloth in &rig.cloths {
+                let Some(ct) = c.cloth_tracks.iter().find(|t| t.garment_name == cloth.name) else {
+                    continue;
                 };
-                // Y-up CCW -> Godot Y-down CW
-                pos_vals.push(format!("Vector2({:.2}, {:.2})", local_tf.pos.x * ppu, -local_tf.pos.y * ppu));
-                rot_vals.push(format!("{:.5}", -local_tf.rot.angle()));
+                let mut poly_vals = Vec::with_capacity(c.num_frames());
+                for fi in 0..c.num_frames().min(ct.frames.len()) {
+                    let pts: String = ct.frames[fi]
+                        .iter()
+                        .map(|p| format!("{:.2}, {:.2}", p.x * ppu, -p.y * ppu))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    poly_vals.push(format!("PackedVector2Array({pts})"));
+                }
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/path = NodePath(\"cloth_{}:polygon\")",
+                    cloth.name
+                );
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
+                    poly_vals.join(", ")
+                );
+                track_idx += 1;
             }
-            let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
-            let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{npath}:position\")");
-            let _ = writeln!(
-                out,
-                "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
-                pos_vals.join(", ")
-            );
-            track_idx += 1;
-            let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
-            let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{npath}:rotation\")");
-            let _ = writeln!(
-                out,
-                "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
-                rot_vals.join(", ")
-            );
-            track_idx += 1;
-        }
-        // Animate IK target Node2D positions too
-        for (target_node, tip_lid, tip_local, _) in &ik_targets {
-            let mut pos_vals = Vec::with_capacity(c.num_frames());
-            for &t in &c.times {
-                let tip_tf = c
-                    .sample_link_pose(*tip_lid, t)
-                    .unwrap_or(rig.links[tip_lid.0].rest_world);
-                let w = tip_tf.transform_point(*tip_local);
-                pos_vals.push(format!("Vector2({:.2}, {:.2})", w.x * ppu, -w.y * ppu));
+            // Active hitbox monitoring tracks (`Area2D:monitoring`)
+            for hb in &c.hitboxes {
+                let bpath = node_path.get(&hb.bone).map(String::as_str).unwrap_or("Skeleton2D");
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/path = NodePath(\"{bpath}/hitbox_{}:monitoring\")",
+                    hb.name
+                );
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array(0.0, {:.4}, {:.4}), \"values\": [false, true, false] }}",
+                    hb.start_time, hb.end_time
+                );
+                track_idx += 1;
             }
-            let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
-            let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\"{target_node}:position\")");
-            let _ = writeln!(
-                out,
-                "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
-                pos_vals.join(", ")
-            );
-            track_idx += 1;
-        }
-        // Animate 2D XPBD cloth Polygon2D vertex arrays per frame
-        for cloth in &rig.cloths {
-            let Some(ct) = c.cloth_tracks.iter().find(|t| t.garment_name == cloth.name) else {
-                continue;
-            };
-            let mut poly_vals = Vec::with_capacity(c.num_frames());
-            for fi in 0..c.num_frames().min(ct.frames.len()) {
-                let pts: String = ct.frames[fi]
+            // Method call track for gameplay AnimEvents
+            if !c.events.is_empty() {
+                let ev_times: String = c.events.iter().map(|e| format!("{:.4}", e.time)).collect::<Vec<_>>().join(", ");
+                let ev_vals: String = c
+                    .events
                     .iter()
-                    .map(|p| format!("{:.2}, {:.2}", p.x * ppu, -p.y * ppu))
+                    .map(|e| format!("{{ \"args\": [\"{}\"], \"method\": &\"on_bonedry_event\" }}", e.name))
                     .collect::<Vec<_>>()
                     .join(", ");
-                poly_vals.push(format!("PackedVector2Array({pts})"));
+                let _ = writeln!(out, "tracks/{track_idx}/type = \"method\"");
+                let _ = writeln!(out, "tracks/{track_idx}/path = NodePath(\".\")");
+                let _ = writeln!(
+                    out,
+                    "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({ev_times}), \"values\": [{ev_vals}] }}"
+                );
             }
-            let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
-            let _ = writeln!(
-                out,
-                "tracks/{track_idx}/path = NodePath(\"cloth_{}:polygon\")",
-                cloth.name
-            );
-            let _ = writeln!(
-                out,
-                "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
-                poly_vals.join(", ")
-            );
-            track_idx += 1;
+            let _ = writeln!(out);
         }
-        let _ = writeln!(out, "\n[sub_resource type=\"AnimationLibrary\" id=\"AnimationLibrary_1\"]");
-        let _ = writeln!(out, "_data = {{ \"{}\": SubResource(\"Animation_1\") }}\n", c.name);
+        let _ = writeln!(out, "[sub_resource type=\"AnimationLibrary\" id=\"AnimationLibrary_1\"]");
+        let _ = writeln!(out, "_data = {{ {} }}\n", lib_entries.join(", "));
     }
 
     let _ = writeln!(out, "[node name=\"{}\" type=\"Node2D\"]\n", rig.name);
@@ -489,7 +543,38 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
         let _ = writeln!(out, "polygons = [{tris_str}]\n");
     }
 
-    if clip.is_some() {
+    // Emit Marker2D socket handles on parent Bone2D nodes
+    for sock in &rig.sockets {
+        let bpath = node_path.get(&sock.parent).map(String::as_str).unwrap_or("Skeleton2D");
+        let _ = writeln!(out, "[node name=\"socket_{}\" type=\"Marker2D\" parent=\"{bpath}\"]", sock.name);
+        let _ = writeln!(
+            out,
+            "position = Vector2({:.2}, {:.2})",
+            sock.local_offset.x * ppu,
+            -sock.local_offset.y * ppu
+        );
+        let _ = writeln!(out, "rotation = {:.5}\n", -sock.local_angle);
+    }
+
+    // Emit Area2D + CollisionShape2D hitbox nodes on owning Bone2D nodes
+    for (hbi, (hb_name, bone, local_off, _)) in all_hitboxes.iter().enumerate() {
+        let bpath = node_path.get(bone).map(String::as_str).unwrap_or("Skeleton2D");
+        let _ = writeln!(out, "[node name=\"hitbox_{hb_name}\" type=\"Area2D\" parent=\"{bpath}\"]");
+        let _ = writeln!(
+            out,
+            "position = Vector2({:.2}, {:.2})",
+            local_off.x * ppu,
+            -local_off.y * ppu
+        );
+        let _ = writeln!(out, "monitoring = false\n");
+        let _ = writeln!(
+            out,
+            "[node name=\"shape\" type=\"CollisionShape2D\" parent=\"{bpath}/hitbox_{hb_name}\"]"
+        );
+        let _ = writeln!(out, "shape = SubResource(\"HitboxShape_{hbi}\")\n");
+    }
+
+    if !all_clips_vec.is_empty() {
         let _ = writeln!(out, "[node name=\"AnimationPlayer\" type=\"AnimationPlayer\" parent=\".\"]");
         let _ = writeln!(out, "libraries = {{ \"\": SubResource(\"AnimationLibrary_1\") }}");
     }

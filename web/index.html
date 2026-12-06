@@ -367,6 +367,46 @@
       filter: blur(2px);
     }
 
+    .live3d-wrap {
+      display: none;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      gap: 8px;
+    }
+    .live3d-wrap.active { display: flex; }
+    canvas#preview3d {
+      width: 100%;
+      flex: 1;
+      min-height: 220px;
+      border-radius: 6px;
+      background: #0b0e15;
+      cursor: grab;
+      display: block;
+    }
+    canvas#preview3d:active { cursor: grabbing; }
+    .live3d-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+    .live3d-bar button, .live3d-bar select {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+    .live3d-bar select { padding-right: 24px; }
+    .live3d-bar input[type="range"] {
+      flex: 1;
+      min-width: 110px;
+      accent-color: var(--accent);
+    }
+
     /* Telemetry strip */
     .telemetry-grid {
       display: grid;
@@ -592,15 +632,18 @@
 
     <div class="toolbar">
       <select id="presetSelect" aria-label="Select rigging preset">
-        <optgroup label="2D Physics, IK &amp; Skinning">
+        <optgroup label="2D Physics, IK &amp; Gamedev">
+          <option value="d2_combat">2D Combat Character Pack (4 Clips + Hitbox &amp; Smear)</option>
           <option value="d2_biped">2D Biped Walk + XPBD Cloth Cape</option>
+          <option value="d2_rope">2D XPBD Suspension Rope Bridge</option>
           <option value="d2_four_bar">2D 4-Bar Closed-Loop XPBD</option>
           <option value="d2_ragdoll">2D Ragdoll Physics Drop</option>
           <option value="d2_ik_arm">2D SDLS IK Robotic Arm</option>
           <option value="d2_car">2D Car Suspension &amp; Sloped Terrain</option>
         </optgroup>
-        <optgroup label="3D Mechanical, Organic &amp; Robotics">
+        <optgroup label="3D Mechanical, Organic &amp; Gamedev">
           <option value="four_bar" selected>3D 4-Bar Closed-Loop XPBD</option>
+          <option value="combat_3d">3D Combat Hero (Run + Slash Layer + Cape + 3 Clips)</option>
           <option value="ik_arm">3D SDLS 3-DOF Robot Arm</option>
           <option value="biped">3D Organic Biped Walk (GVB + CoR)</option>
           <option value="biped_cloth">3D Biped Walk + XPBD Cloth Cape</option>
@@ -645,9 +688,10 @@
       <div class="pane-head">
         <div style="display:flex;align-items:center;gap:10px;">
           <span id="previewTitle">8-Frame Contact Sheet</span>
-          <div class="view-tabs" id="viewTabs" style="display:none" role="tablist" aria-label="2D preview mode">
+          <div class="view-tabs" id="viewTabs" style="display:none" role="tablist" aria-label="Preview mode">
             <button type="button" class="view-tab active" data-view="png" role="tab" aria-selected="true">8-Frame .png</button>
             <button type="button" class="view-tab" data-view="svg" role="tab" aria-selected="false">Live .anim.svg</button>
+            <button type="button" class="view-tab" data-view="3d" role="tab" aria-selected="false">Live 3D View</button>
           </div>
         </div>
         <span class="pane-head-meta" id="timingLabel">Waiting for kernel…</span>
@@ -657,6 +701,16 @@
         <div class="viewport-stage">
           <img id="previewImg" alt="8-frame BoneDry contact sheet preview" />
           <img id="previewSvg" alt="Live animated 2D vector preview" style="display:none" />
+          <div class="live3d-wrap" id="live3dWrap">
+            <canvas id="preview3d" width="960" height="420"></canvas>
+            <div class="live3d-bar">
+              <button type="button" id="l3dPlay">Pause</button>
+              <select id="l3dClip" aria-label="3D animation clip"></select>
+              <input type="range" id="l3dScrub" min="0" max="1" step="0.002" value="0" />
+              <span id="l3dTime">0.00s</span>
+              <span style="color:var(--text-muted)">drag to orbit · wheel to zoom</span>
+            </div>
+          </div>
         </div>
 
         <div class="telemetry-grid" id="statsBar" aria-live="polite"></div>
@@ -742,6 +796,21 @@
 
   <script type="module">
     const PRESETS = {
+      d2_combat: `// 2D Gamedev Combat Pack: socket + 4 packed clips (slash, idle, walk, run) + hitbox + smear + XPBD cloak
+rig = biped_2d("hero_2d", height=1.75)
+  | socket("weapon_R", parent="forearm_R", at=(0.24, 0.0), angle=0)
+
+idle = rig | animate(name="idle", duration=1.4, fps=30, loop=true) | idle_breathe(amp=1.0)
+walk = rig | animate(name="walk", duration=1.0, fps=30, loop=true) | walk_cycle(speed=1.4, stride=0.68)
+run  = rig | animate(name="run",  duration=0.7, fps=30, loop=true) | run_cycle(speed=3.4, stride=1.25)
+slash = rig
+  | animate(name="slash_attack", duration=0.68, fps=30, loop=false)
+  | swing_attack(arm="right", damage=30, radius=0.26)
+  | swap_slot("slot_head", at=0.16, attachment="battle_cry")
+  | cloth_sim(wind=(-1.4, 0.0), gust=0.6, substeps=8, iterations=6)
+
+pack = pack_clips([slash, idle, walk, run]) | lint(swept_collision=false)`,
+
       d2_biped: `// 2D side-view biped with C2 quintic 2-bone IK walk cycle & flared 2D XPBD cloth cape
 rig = biped_2d("hero_2d", height=1.75)
 
@@ -750,6 +819,15 @@ clip = rig
   | walk_cycle(speed=1.4, stride=0.68, step_height=0.11, bounce=0.04)
   | cloth_sim(wind=(-1.2, 0.0), gust=0.65, substeps=8, iterations=6, collide_body=true)
   | lint(swept_collision=false, foot_slide=true)`,
+
+      d2_rope: `// 2D 2-end pinned XPBD suspension rope bridge swaying under gravity & center impulse
+rig = rope_2d("bridge_2d", from=(-1.2, 1.15), to=(1.2, 1.15), segments=10, radius=0.036, pin_end=true)
+  | ground_plane(y=0.0, friction=0.8, restitution=0.1)
+
+clip = rig
+  | animate(name="bridge_sway", duration=1.8, fps=60, loop=false)
+  | simulate(gravity=(0, -9.81), substeps=20, impulses=[("seg_4", (0.0, -3.5)), ("seg_5", (0.0, -3.5))])
+  | lint(swept_collision=false)`,
 
       d2_four_bar: `// Exact 2D 5-12-13 Grashof closed-loop 4-bar crank-rocker linkage solved via SE(2) XPBD
 asm = assembly_2d()
@@ -819,6 +897,22 @@ clip = rig
   | animate(name="crank_cycle", duration=2.0, fps=30, loop=true)
   | actuate("j_crank", from=0, to=360, continuous=true)
   | lint(swept_collision=false)`,
+
+      combat_3d: `// 3D Combat Hero: GVB+CoR biped + weapon socket + XPBD cape + upper-body slash layered onto run + 3-clip pack
+rig = biped_rig("hero_combat", res=28, stiffness=0.55, cor=true, mode="cor")
+  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, -0.22))
+  | cloth_cape("cape", attach="chest", width_top=0.38, width_bottom=0.66, length=0.92, cols=6, rows=8, color=(0.76, 0.16, 0.18))
+
+idle = rig | animate(name="idle", duration=1.4, fps=30, loop=true) | idle_breathe(amp=1.0)
+run  = rig | animate(name="run", duration=0.72, fps=30, loop=true) | run_cycle(speed=3.0, stride=1.15)
+slash = rig | animate(name="slash", duration=0.72, fps=30, loop=false) | swing_attack(arm="right", damage=30, radius=0.24)
+hit  = rig | animate(name="hit_react", duration=0.55, fps=30, loop=false) | hit_react(dir=(-1, 0, 0), strength=1.0)
+
+run_slash = run
+  | additive_layer(slash, mask=["spine", "chest", "head", "upper_arm_R", "forearm_R"], weight=1.0, name="run_slash")
+  | cloth_sim(wind=(-1.6, 0.15, 0.0), gust=0.6, substeps=6, iterations=5)
+
+pack = pack_clips([run_slash, idle, hit]) | lint(swept_collision=false)`,
 
       ik_arm: `// 3-DOF articulated robot arm tracking a closed 3D trajectory via Buss & Kim SDLS IK
 asm = assembly()
@@ -948,7 +1042,388 @@ clip = rig
     let lastPngBytes = null;
     let lastSvgUrl = null;
     let lastSvgBytes = null;
+    let lastIs2d = false;
     let activeView = "png";
+
+    const live3dWrap = document.getElementById("live3dWrap");
+    const preview3d = document.getElementById("preview3d");
+    const l3dPlay = document.getElementById("l3dPlay");
+    const l3dClip = document.getElementById("l3dClip");
+    const l3dScrub = document.getElementById("l3dScrub");
+    const l3dTime = document.getElementById("l3dTime");
+
+    // Lightweight zero-dependency GLB 2.0 interactive orbit + clip playback viewer
+    const viewer3d = {
+      scene: null,
+      yaw: 0.65,
+      pitch: 0.28,
+      dist: 2.4,
+      center: [0, 0.6, 0],
+      playing: true,
+      clipIdx: 0,
+      time: 0,
+      lastTs: 0,
+      raf: 0,
+      dirty: true,
+    };
+
+    function parseGlbScene(u8) {
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      if (dv.getUint32(0, true) !== 0x46546C67) return null;
+      const jsonLen = dv.getUint32(12, true);
+      const gltf = JSON.parse(decoder.decode(u8.subarray(20, 20 + jsonLen)));
+      let binStart = 20 + jsonLen;
+      let bin = new Uint8Array(0);
+      if (binStart + 8 <= u8.byteLength) {
+        const binLen = dv.getUint32(binStart, true);
+        bin = u8.subarray(binStart + 8, binStart + 8 + binLen);
+      }
+      const readAcc = (idx) => {
+        const acc = gltf.accessors[idx];
+        const bv = gltf.bufferViews[acc.bufferView];
+        const off = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+        const comps = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[acc.type] || 1;
+        const n = acc.count * comps;
+        if (acc.componentType === 5126) return new Float32Array(bin.buffer, bin.byteOffset + off, n);
+        if (acc.componentType === 5125) return new Uint32Array(bin.buffer, bin.byteOffset + off, n);
+        if (acc.componentType === 5123) return new Uint16Array(bin.buffer, bin.byteOffset + off, n);
+        return new Uint8Array(bin.buffer, bin.byteOffset + off, n);
+      };
+      const meshes = (gltf.meshes || []).map((m) => {
+        const prim = m.primitives[0];
+        const pos = readAcc(prim.attributes.POSITION);
+        const idx = prim.indices != null ? readAcc(prim.indices) : null;
+        const joints = prim.attributes.JOINTS_0 != null ? readAcc(prim.attributes.JOINTS_0) : null;
+        const weights = prim.attributes.WEIGHTS_0 != null ? readAcc(prim.attributes.WEIGHTS_0) : null;
+        const mat = prim.material != null && gltf.materials ? gltf.materials[prim.material] : null;
+        const rgba = mat?.pbrMetallicRoughness?.baseColorFactor || [0.68, 0.72, 0.78, 1];
+        const targets = (prim.targets || []).map((t) => readAcc(t.POSITION));
+        return { pos, idx, joints, weights, rgba, targets };
+      });
+      const skins = (gltf.skins || []).map((s) => ({
+        joints: s.joints || [],
+        ibm: s.inverseBindMatrices != null ? readAcc(s.inverseBindMatrices) : null,
+      }));
+      const nodes = (gltf.nodes || []).map((n) => ({
+        name: n.name || "",
+        mesh: n.mesh,
+        skin: n.skin,
+        children: n.children || [],
+        t: n.translation ? [...n.translation] : [0, 0, 0],
+        r: n.rotation ? [...n.rotation] : [0, 0, 0, 1],
+        s: n.scale ? [...n.scale] : [1, 1, 1],
+      }));
+      const hasParent = new Set();
+      nodes.forEach((n) => n.children.forEach((c) => hasParent.add(c)));
+      const roots = nodes.map((_, i) => i).filter((i) => !hasParent.has(i));
+      const anims = (gltf.animations || []).map((a, ai) => {
+        let dur = 0;
+        const channels = (a.channels || []).map((ch) => {
+          const smp = a.samplers[ch.sampler];
+          const times = readAcc(smp.input);
+          const vals = readAcc(smp.output);
+          if (times.length) dur = Math.max(dur, times[times.length - 1]);
+          return { node: ch.target.node, path: ch.target.path, times, vals };
+        });
+        return { name: a.name || `clip_${ai}`, duration: dur || 1, channels };
+      });
+      return { nodes, roots, meshes, skins, anims };
+    }
+
+    const qMul = (a, b) => [
+      a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
+      a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+      a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],
+      a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2],
+    ];
+    const qRot = (q, v) => {
+      const tx = 2*(q[1]*v[2]-q[2]*v[1]), ty = 2*(q[2]*v[0]-q[0]*v[2]), tz = 2*(q[0]*v[1]-q[1]*v[0]);
+      return [v[0]+q[3]*tx+(q[1]*tz-q[2]*ty), v[1]+q[3]*ty+(q[2]*tx-q[0]*tz), v[2]+q[3]*tz+(q[0]*ty-q[1]*tx)];
+    };
+    function mat4FromTRS(t, r, s) {
+      const [x,y,z,w] = r;
+      const x2=x+x, y2=y+y, z2=z+z, xx=x*x2, xy=x*y2, xz=x*z2, yy=y*y2, yz=y*z2, zz=z*z2, wx=w*x2, wy=w*y2, wz=w*z2;
+      return [
+        (1-(yy+zz))*s[0], (xy+wz)*s[0], (xz-wy)*s[0], 0,
+        (xy-wz)*s[1], (1-(xx+zz))*s[1], (yz+wx)*s[1], 0,
+        (xz+wy)*s[2], (yz-wx)*s[2], (1-(xx+yy))*s[2], 0,
+        t[0], t[1], t[2], 1,
+      ];
+    }
+    function mat4Mul(a, b) {
+      const o = new Float64Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      }
+      return o;
+    }
+    const mat4Pt = (m, p) => [
+      m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12],
+      m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13],
+      m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14],
+    ];
+
+    function sampleChannel(ch, time) {
+      const ts = ch.times;
+      if (!ts.length) return null;
+      const stride = ch.vals.length / ts.length;
+      if (time <= ts[0]) return ch.vals.subarray(0, stride);
+      if (time >= ts[ts.length - 1]) return ch.vals.subarray((ts.length - 1) * stride, ts.length * stride);
+      let lo = 0, hi = ts.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ts[mid] <= time) lo = mid; else hi = mid; }
+      const u = (time - ts[lo]) / Math.max(1e-9, ts[hi] - ts[lo]);
+      const out = new Float64Array(stride);
+      const a0 = lo * stride, b0 = hi * stride;
+      if (ch.path === "rotation" && stride === 4) {
+        let dot = 0; for (let k = 0; k < 4; k++) dot += ch.vals[a0+k]*ch.vals[b0+k];
+        const sgn = dot < 0 ? -1 : 1;
+        let len = 0;
+        for (let k = 0; k < 4; k++) { out[k] = ch.vals[a0+k]*(1-u) + sgn*ch.vals[b0+k]*u; len += out[k]*out[k]; }
+        len = Math.hypot(...out) || 1;
+        for (let k = 0; k < 4; k++) out[k] /= len;
+      } else {
+        for (let k = 0; k < stride; k++) out[k] = ch.vals[a0+k]*(1-u) + ch.vals[b0+k]*u;
+      }
+      return out;
+    }
+
+    function renderLive3D() {
+      const sc = viewer3d.scene;
+      if (!sc) return;
+      const ctx = preview3d.getContext("2d");
+      const W = preview3d.width, H = preview3d.height;
+      ctx.fillStyle = "#0b0e15";
+      ctx.fillRect(0, 0, W, H);
+
+      const nCount = sc.nodes.length;
+      const locT = sc.nodes.map((n) => [...n.t]);
+      const locR = sc.nodes.map((n) => [...n.r]);
+      const locS = sc.nodes.map((n) => [...n.s]);
+      const morphW = new Map();
+      const anim = sc.anims[viewer3d.clipIdx];
+      if (anim) {
+        for (const ch of anim.channels) {
+          const v = sampleChannel(ch, viewer3d.time);
+          if (!v) continue;
+          if (ch.path === "translation") locT[ch.node] = [v[0], v[1], v[2]];
+          else if (ch.path === "rotation") locR[ch.node] = [v[0], v[1], v[2], v[3]];
+          else if (ch.path === "scale") locS[ch.node] = [v[0], v[1], v[2]];
+          else if (ch.path === "weights") morphW.set(ch.node, v);
+        }
+      }
+      const worldM = new Array(nCount);
+      const visit = (ni, parentM) => {
+        const lm = mat4FromTRS(locT[ni], locR[ni], locS[ni]);
+        worldM[ni] = parentM ? mat4Mul(parentM, lm) : lm;
+        for (const c of sc.nodes[ni].children) visit(c, worldM[ni]);
+      };
+      for (const r of sc.roots) visit(r, null);
+
+      const cy = Math.cos(viewer3d.yaw), sy = Math.sin(viewer3d.yaw);
+      const cp = Math.cos(viewer3d.pitch), sp = Math.sin(viewer3d.pitch);
+      const eye = [
+        viewer3d.center[0] + viewer3d.dist * cp * sy,
+        viewer3d.center[1] + viewer3d.dist * sp,
+        viewer3d.center[2] + viewer3d.dist * cp * cy,
+      ];
+      const f = [viewer3d.center[0]-eye[0], viewer3d.center[1]-eye[1], viewer3d.center[2]-eye[2]];
+      const fl = Math.hypot(...f) || 1; f[0]/=fl; f[1]/=fl; f[2]/=fl;
+      const rx = f[1]*0 - f[2]*1, ry = f[2]*0 - f[0]*0, rz = f[0]*1 - f[1]*0;
+      const right = [-f[2], 0, f[0]];
+      const rl = Math.hypot(...right) || 1; right[0]/=rl; right[2]/=rl;
+      const up = [right[1]*f[2]-right[2]*f[1], right[2]*f[0]-right[0]*f[2], right[0]*f[1]-right[1]*f[0]];
+      const focal = H * 1.15;
+      const project = (p) => {
+        const dx = p[0]-eye[0], dy = p[1]-eye[1], dz = p[2]-eye[2];
+        const cx = dx*right[0] + dy*right[1] + dz*right[2];
+        const cy2 = dx*up[0] + dy*up[1] + dz*up[2];
+        const cz = dx*f[0] + dy*f[1] + dz*f[2];
+        if (cz < 0.05) return null;
+        return [W*0.5 + (cx/cz)*focal, H*0.5 - (cy2/cz)*focal, cz];
+      };
+
+      // Subtle floor grid at Y=0
+      ctx.strokeStyle = "rgba(124,198,224,0.10)";
+      ctx.lineWidth = 1;
+      for (let g = -3; g <= 3; g++) {
+        const a = project([g*0.4, 0, -1.2]), b = project([g*0.4, 0, 1.2]);
+        if (a && b) { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+        const c = project([-1.2, 0, g*0.4]), d = project([1.2, 0, g*0.4]);
+        if (c && d) { ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke(); }
+      }
+
+      const tris = [];
+      const light = [0.45, 0.78, 0.43];
+      for (let ni = 0; ni < nCount; ni++) {
+        const nd = sc.nodes[ni];
+        if (nd.mesh == null) continue;
+        const mesh = sc.meshes[nd.mesh];
+        const vCount = mesh.pos.length / 3;
+        const wPos = new Array(vCount);
+        const mw = morphW.get(ni);
+        const skin = nd.skin != null ? sc.skins[nd.skin] : null;
+        let jointMats = null;
+        if (skin && skin.ibm) {
+          jointMats = skin.joints.map((ji, k) => mat4Mul(worldM[ji], skin.ibm.subarray(k*16, k*16+16)));
+        }
+        for (let vi = 0; vi < vCount; vi++) {
+          let x = mesh.pos[vi*3], y = mesh.pos[vi*3+1], z = mesh.pos[vi*3+2];
+          if (mw && mesh.targets.length) {
+            for (let ti = 0; ti < mesh.targets.length && ti < mw.length; ti++) {
+              const wt = mw[ti];
+              if (wt > 1e-4) {
+                const tp = mesh.targets[ti];
+                x += tp[vi*3]*wt; y += tp[vi*3+1]*wt; z += tp[vi*3+2]*wt;
+              }
+            }
+          }
+          if (jointMats && mesh.joints && mesh.weights) {
+            let sx = 0, sy = 0, sz = 0;
+            for (let k = 0; k < 4; k++) {
+              const w = mesh.weights[vi*4+k];
+              if (w > 1e-4) {
+                const jm = jointMats[mesh.joints[vi*4+k]];
+                if (jm) {
+                  const pt = mat4Pt(jm, [x, y, z]);
+                  sx += pt[0]*w; sy += pt[1]*w; sz += pt[2]*w;
+                }
+              }
+            }
+            wPos[vi] = [sx, sy, sz];
+          } else {
+            wPos[vi] = mat4Pt(worldM[ni], [x, y, z]);
+          }
+        }
+        const indices = mesh.idx;
+        const tCount = indices ? indices.length / 3 : vCount / 3;
+        const step = tCount > 3600 ? 2 : 1;
+        for (let ti = 0; ti < tCount; ti += step) {
+          const i0 = indices ? indices[ti*3] : ti*3;
+          const i1 = indices ? indices[ti*3+1] : ti*3+1;
+          const i2 = indices ? indices[ti*3+2] : ti*3+2;
+          const p0 = wPos[i0], p1 = wPos[i1], p2 = wPos[i2];
+          const s0 = project(p0), s1 = project(p1), s2 = project(p2);
+          if (!s0 || !s1 || !s2) continue;
+          const ux = p1[0]-p0[0], uy = p1[1]-p0[1], uz = p1[2]-p0[2];
+          const vx = p2[0]-p0[0], vy = p2[1]-p0[1], vz = p2[2]-p0[2];
+          const nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
+          const nl = Math.hypot(nx, ny, nz) || 1;
+          const ndl = Math.abs((nx*light[0] + ny*light[1] + nz*light[2]) / nl);
+          const shade = 0.34 + 0.66 * ndl;
+          const r = Math.min(255, Math.round(mesh.rgba[0] * 255 * shade));
+          const g = Math.min(255, Math.round(mesh.rgba[1] * 255 * shade));
+          const b = Math.min(255, Math.round(mesh.rgba[2] * 255 * shade));
+          tris.push({ z: (s0[2]+s1[2]+s2[2])/3, s0, s1, s2, col: `rgb(${r},${g},${b})` });
+        }
+      }
+      tris.sort((a, b) => b.z - a.z);
+      for (const tr of tris) {
+        ctx.fillStyle = tr.col;
+        ctx.beginPath();
+        ctx.moveTo(tr.s0[0], tr.s0[1]);
+        ctx.lineTo(tr.s1[0], tr.s1[1]);
+        ctx.lineTo(tr.s2[0], tr.s2[1]);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Draw SOCKET_* cyan diamonds
+      for (let ni = 0; ni < nCount; ni++) {
+        if (!sc.nodes[ni].name.startsWith("SOCKET_")) continue;
+        const pt = mat4Pt(worldM[ni], [0, 0, 0]);
+        const sp2 = project(pt);
+        if (!sp2) continue;
+        ctx.strokeStyle = "#4ae0f5";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sp2[0], sp2[1]-7); ctx.lineTo(sp2[0]+7, sp2[1]);
+        ctx.lineTo(sp2[0], sp2[1]+7); ctx.lineTo(sp2[0]-7, sp2[1]);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    function loadLive3DFromWasm() {
+      if (!wasm || lastIs2d) return;
+      const { resp, artifacts } = wasm.callJson({ cmd: "export", out: ["live3d.glb"] });
+      if (!resp.ok || !artifacts.length) return;
+      const sc = parseGlbScene(artifacts[0].bytes);
+      if (!sc) return;
+      viewer3d.scene = sc;
+      viewer3d.clipIdx = 0;
+      viewer3d.time = 0;
+      viewer3d.dirty = false;
+      // Auto-frame bounding box
+      let minY = 1e9, maxY = -1e9, maxR = 0.2;
+      for (const m of sc.meshes) {
+        for (let i = 0; i < m.pos.length; i += 3) {
+          minY = Math.min(minY, m.pos[i+1]);
+          maxY = Math.max(maxY, m.pos[i+1]);
+          maxR = Math.max(maxR, Math.hypot(m.pos[i], m.pos[i+2]));
+        }
+      }
+      if (minY < maxY) {
+        viewer3d.center = [0, 0.5*(minY+maxY), 0];
+        viewer3d.dist = Math.max(0.85, Math.max(maxY - minY, maxR * 2) * 1.95);
+      }
+      l3dClip.innerHTML = sc.anims.length
+        ? sc.anims.map((a, i) => `<option value="${i}">${a.name} (${a.duration.toFixed(2)}s)</option>`).join("")
+        : `<option value="0">rest pose</option>`;
+      renderLive3D();
+    }
+
+    function tickLive3D(ts) {
+      if (activeView === "3d" && viewer3d.scene) {
+        const dt = viewer3d.lastTs ? Math.min(0.05, (ts - viewer3d.lastTs) / 1000) : 0;
+        viewer3d.lastTs = ts;
+        const anim = viewer3d.scene.anims[viewer3d.clipIdx];
+        if (viewer3d.playing && anim && anim.duration > 0) {
+          viewer3d.time = (viewer3d.time + dt) % anim.duration;
+          l3dScrub.value = (viewer3d.time / anim.duration).toFixed(3);
+          l3dTime.textContent = `${viewer3d.time.toFixed(2)}s`;
+        }
+        renderLive3D();
+        viewer3d.raf = requestAnimationFrame(tickLive3D);
+      } else {
+        viewer3d.raf = 0;
+        viewer3d.lastTs = 0;
+      }
+    }
+
+    let drag3d = null;
+    preview3d.addEventListener("pointerdown", (e) => {
+      drag3d = { x: e.clientX, y: e.clientY, yaw: viewer3d.yaw, pitch: viewer3d.pitch };
+      preview3d.setPointerCapture(e.pointerId);
+    });
+    preview3d.addEventListener("pointermove", (e) => {
+      if (!drag3d) return;
+      viewer3d.yaw = drag3d.yaw - (e.clientX - drag3d.x) * 0.01;
+      viewer3d.pitch = Math.max(-1.2, Math.min(1.2, drag3d.pitch + (e.clientY - drag3d.y) * 0.01));
+      renderLive3D();
+    });
+    preview3d.addEventListener("pointerup", () => { drag3d = null; });
+    preview3d.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      viewer3d.dist = Math.max(0.35, Math.min(12.0, viewer3d.dist * (1 + e.deltaY * 0.0015)));
+      renderLive3D();
+    }, { passive: false });
+    l3dPlay.addEventListener("click", () => {
+      viewer3d.playing = !viewer3d.playing;
+      l3dPlay.textContent = viewer3d.playing ? "Pause" : "Play";
+    });
+    l3dClip.addEventListener("change", () => {
+      viewer3d.clipIdx = Number(l3dClip.value) || 0;
+      viewer3d.time = 0;
+      renderLive3D();
+    });
+    l3dScrub.addEventListener("input", () => {
+      const anim = viewer3d.scene?.anims[viewer3d.clipIdx];
+      if (!anim) return;
+      viewer3d.playing = false;
+      l3dPlay.textContent = "Play";
+      viewer3d.time = Number(l3dScrub.value) * anim.duration;
+      l3dTime.textContent = `${viewer3d.time.toFixed(2)}s`;
+      renderLive3D();
+    });
 
     function setActiveView(view) {
       activeView = view;
@@ -957,10 +1432,18 @@ clip = rig
         b.classList.toggle("active", on);
         b.setAttribute("aria-selected", on ? "true" : "false");
       });
+      live3dWrap.classList.remove("active");
       if (view === "svg" && lastSvgUrl) {
         previewImg.style.display = "none";
         previewSvg.style.display = "block";
         previewTitle.textContent = "Live Animated SVG";
+      } else if (view === "3d" && !lastIs2d) {
+        previewImg.style.display = "none";
+        previewSvg.style.display = "none";
+        live3dWrap.classList.add("active");
+        previewTitle.textContent = "Interactive 3D Orbit & Clip Player";
+        if (viewer3d.dirty) loadLive3DFromWasm();
+        if (!viewer3d.raf) viewer3d.raf = requestAnimationFrame(tickLive3D);
       } else {
         previewSvg.style.display = "none";
         previewImg.style.display = "block";
@@ -1030,7 +1513,9 @@ clip = rig
       if (!wasm) return;
       if (animateSwap) previewImg.classList.add("swapping");
 
-      const is2d = /\b(assembly_2d|skeleton_2d|biped_2d|quadruped_2d|ragdoll_2d|car_2d|plant_2d|load_svg|project_2d)\s*\(/.test(editor.value);
+      const is2d = /\b(assembly_2d|skeleton_2d|biped_2d|quadruped_2d|ragdoll_2d|car_2d|plant_2d|rope_2d|prop_chest_2d|prop_sign|prop_sign_2d|load_svg|project_2d)\s*\(/.test(editor.value);
+      lastIs2d = is2d;
+      viewer3d.dirty = true;
       const t0 = performance.now();
       const { resp, artifacts } = wasm.callJson({
         cmd: "eval",
@@ -1077,16 +1562,19 @@ clip = rig
         }
       }
       const svgArt = artifacts.find((a) => a.path.endsWith(".anim.svg"));
+      viewTabs.style.display = "inline-flex";
+      viewTabBtns.forEach((b) => {
+        if (b.dataset.view === "svg") b.style.display = svgArt ? "" : "none";
+        if (b.dataset.view === "3d") b.style.display = is2d ? "none" : "";
+      });
       if (svgArt) {
         if (lastSvgUrl) URL.revokeObjectURL(lastSvgUrl);
         lastSvgBytes = svgArt.bytes;
         lastSvgUrl = URL.createObjectURL(new Blob([svgArt.bytes], { type: "image/svg+xml" }));
         previewSvg.src = lastSvgUrl;
-        viewTabs.style.display = "inline-flex";
-        setActiveView(activeView);
+        setActiveView(activeView === "3d" ? "png" : activeView);
       } else {
-        viewTabs.style.display = "none";
-        setActiveView("png");
+        setActiveView(activeView === "svg" ? "png" : activeView);
       }
       exportBtns.forEach((b) => {
         const d = b.dataset.dim || "3d";

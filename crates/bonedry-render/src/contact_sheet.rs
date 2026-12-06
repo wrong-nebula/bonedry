@@ -220,6 +220,46 @@ pub fn render_contact_sheet_png(
                 false,
             );
         }
+        // Rasterize active 3D weapon smear ribbons during combat strikes
+        if let Some(c) = clip {
+            for (si, sm) in c.smear_arcs.iter().enumerate() {
+                if t >= sm.start_time - 1e-4 && t <= sm.end_time + 0.04 {
+                    let t0 = sm.start_time.max(t - 0.14);
+                    let t1 = t.min(sm.end_time);
+                    if t1 > t0 + 1e-5 {
+                        let steps = 8usize;
+                        let mut verts = Vec::with_capacity((steps + 1) * 2);
+                        let mut tris = Vec::with_capacity(steps * 4);
+                        for k in 0..=steps {
+                            let tk = t0 + (t1 - t0) * (k as f64) / (steps as f64);
+                            let tf = c.sample_link_pose(sm.bone, tk).unwrap_or(poses[sm.bone.0]);
+                            verts.push(tf.transform_point(sm.base_local));
+                            verts.push(tf.transform_point(sm.tip_local));
+                        }
+                        for k in 0..steps {
+                            let b0 = (k * 2) as u32;
+                            let t0i = b0 + 1;
+                            let b1 = b0 + 2;
+                            let t1i = b0 + 3;
+                            tris.push([b0, t0i, t1i]);
+                            tris.push([b0, t1i, b1]);
+                            tris.push([b0, t1i, t0i]);
+                            tris.push([b0, b1, t1i]);
+                        }
+                        let mut sm_mesh = TriMesh::new(sm.name.clone(), verts, tris);
+                        sm_mesh.material.base_color = sm.color;
+                        sm_mesh.material.roughness = 0.25;
+                        fb.draw_mesh(
+                            &sm_mesh,
+                            &Transform::IDENTITY,
+                            &cam,
+                            (rig.links.len() + rig.skinned_meshes.len() + rig.cloths.len() + si + 1) as u16,
+                            false,
+                        );
+                    }
+                }
+            }
+        }
         fb.apply_silhouettes();
 
         // Joint / bone wireframe overlay (supports both rigid mechanical joints and skeletal bone segments)
