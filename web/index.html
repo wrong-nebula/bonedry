@@ -633,6 +633,7 @@
     <div class="toolbar">
       <select id="presetSelect" aria-label="Select rigging preset">
         <optgroup label="2D Physics, IK &amp; Gamedev">
+          <option value="d2_knight">2D Greatsword Knight (Equip + 2-Hand IK + State Machine)</option>
           <option value="d2_combat">2D Combat Character Pack (4 Clips + Hitbox &amp; Smear)</option>
           <option value="d2_biped">2D Biped Walk + XPBD Cloth Cape</option>
           <option value="d2_rope">2D XPBD Suspension Rope Bridge</option>
@@ -643,6 +644,8 @@
         </optgroup>
         <optgroup label="3D Mechanical, Organic &amp; Gamedev">
           <option value="four_bar" selected>3D 4-Bar Closed-Loop XPBD</option>
+          <option value="knight_3d">3D Greatsword Knight (Equip + 2-Hand IK + Cape + State Machine)</option>
+          <option value="wolf_3d">3D Quadruped Wolf (Gallop &amp; Trot Gait Pack)</option>
           <option value="combat_3d">3D Combat Hero (Run + Slash Layer + Cape + 3 Clips)</option>
           <option value="ik_arm">3D SDLS 3-DOF Robot Arm</option>
           <option value="biped">3D Organic Biped Walk (GVB + CoR)</option>
@@ -769,6 +772,10 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .godot.glb
             </button>
+            <button class="export-btn" data-ext="godot.tscn" data-dim="3d" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .godot.tscn
+            </button>
             <button class="export-btn" data-ext="unity.glb" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .unity.glb
@@ -796,6 +803,24 @@
 
   <script type="module">
     const PRESETS = {
+      d2_knight: `// 2D Knight Equipped with Two-Handed Greatsword, Blade-Derived Smear, Dodge Roll & State Machine
+rig = biped_2d("knight_2d", height=1.75)
+  | socket("weapon_R", parent="forearm_R", at=(0.24, 0.0), angle=12)
+  | equip("greatsword", socket="weapon_R", scale=0.88, z_order=6)
+
+slash = rig
+  | animate(name="slash", duration=0.68, fps=30, loop=false)
+  | swing_attack(arm="right", damage=40)
+  | two_hand_grip(arm="left")
+  | cloth_sim(wind=(-1.4, 0.0), gust=0.6, substeps=8, iterations=6)
+
+jump = rig | animate(name="jump", duration=0.75, fps=30, loop=false) | jump_arc(height=0.65, forward=0.60)
+dodge = rig | animate(name="dodge_roll", duration=0.62, fps=30, loop=false) | dodge_roll(dir=1.0, distance=1.35)
+
+pack = pack_clips([slash, jump, dodge])
+  | state_machine(name="Knight2DSM", entry="slash", transitions=[("slash","jump",0.12,"jump_pressed")])
+  | lint(swept_collision=false)`,
+
       d2_combat: `// 2D Gamedev Combat Pack: socket + 4 packed clips (slash, idle, walk, run) + hitbox + smear + XPBD cloak
 rig = biped_2d("hero_2d", height=1.75)
   | socket("weapon_R", parent="forearm_R", at=(0.24, 0.0), angle=0)
@@ -896,6 +921,37 @@ rig = asm
 clip = rig
   | animate(name="crank_cycle", duration=2.0, fps=30, loop=true)
   | actuate("j_crank", from=0, to=360, continuous=true)
+  | lint(swept_collision=false)`,
+
+      knight_3d: `// 3D Greatsword Knight: Equip + Two-Hand Grip IK + Look-At + Cape + 5-Clip Engine State Machine
+rig = biped_rig("knight_3d", res=28, stiffness=0.55, cor=true, mode="cor")
+  | socket("weapon_R", parent="forearm_R", at=(0.0, 0.0, 0.25), rot=(0, 75, 0))
+  | equip("greatsword", socket="weapon_R", scale=1.0)
+  | cloth_cape("cape", attach="chest", width_top=0.38, width_bottom=0.68, length=0.92, cols=6, rows=8, color=(0.74, 0.16, 0.18))
+
+slash = rig
+  | animate(name="slash", duration=0.72, fps=30, loop=false)
+  | swing_attack(arm="right", damage=40)
+  | two_hand_grip(arm="left")
+  | look_at(target=(2.2, 0.3, 1.5), weight=0.6)
+  | cloth_sim(wind=(-1.4, 0.15, 0.0), gust=0.55, substeps=6, iterations=5)
+
+idle  = rig | animate(name="idle", duration=1.4, fps=30, loop=true) | idle_breathe(amp=1.0) | two_hand_grip(arm="left")
+jump  = rig | animate(name="jump", duration=0.75, fps=30, loop=false) | jump_arc(height=0.65, forward=0.60)
+dodge = rig | animate(name="dodge_roll", duration=0.65, fps=30, loop=false) | dodge_roll(dir=(1, 0, 0), distance=1.35)
+
+pack = pack_clips([slash, idle, jump, dodge])
+  | state_machine(name="KnightSM", entry="idle", transitions=[("idle","slash",0.12,"attack_pressed"),("idle","jump",0.10,"jump_pressed")])
+  | lint(swept_collision=false)`,
+
+      wolf_3d: `// 3D Articulated 15-Link Quadruped Wolf — Gallop & Trot Gait Pack with State Machine
+rig = quadruped_rig("wolf_3d")
+
+gallop = rig | animate(name="gallop", duration=0.55, fps=30, loop=true) | quadruped_gait("gallop", speed=4.8)
+trot   = rig | animate(name="trot", duration=0.75, fps=30, loop=true) | quadruped_gait("trot", speed=2.2)
+
+pack = pack_clips([gallop, trot])
+  | state_machine(name="QuadrupedSM", entry="trot", transitions=[("trot","gallop",0.20,"speed > 3.5")])
   | lint(swept_collision=false)`,
 
       combat_3d: `// 3D Combat Hero: GVB+CoR biped + weapon socket + XPBD cape + upper-body slash layered onto run + 3-clip pack

@@ -531,6 +531,61 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         }
     }
 
+    // Export equipped weapon/prop meshes parented directly to their owning link node
+    for prop in &rig.equipped_props {
+        let Some(&p_node) = link_node_idx.get(prop.parent.0) else {
+            continue;
+        };
+        let pos_data: Vec<[f32; 3]> = prop
+            .mesh
+            .positions
+            .iter()
+            .map(|&p| z_up_to_gltf_vec3(p).to_f32_array())
+            .collect();
+        let nrm_data: Vec<[f32; 3]> = prop
+            .mesh
+            .normals
+            .iter()
+            .map(|&n| z_up_to_gltf_vec3(n).normalize_or_zero().to_f32_array())
+            .collect();
+        let pos_acc = bin.push_vec3_f32(&pos_data, Some(34962), true);
+        let nrm_acc = bin.push_vec3_f32(&nrm_data, Some(34962), false);
+        let idx_acc = bin.push_indices_u32(&prop.mesh.indices);
+        let mat_idx = materials.len();
+        materials.push(json!({
+            "name": prop.mesh.material.name,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": prop.mesh.material.base_color,
+                "metallicFactor": prop.mesh.material.metallic,
+                "roughnessFactor": prop.mesh.material.roughness
+            }
+        }));
+        let mesh_idx = meshes.len();
+        meshes.push(json!({
+            "name": prop.name,
+            "primitives": [{
+                "attributes": { "POSITION": pos_acc, "NORMAL": nrm_acc },
+                "indices": idx_acc,
+                "material": mat_idx
+            }]
+        }));
+        let t_y = z_up_to_gltf_vec3(prop.local_offset).to_f32_array();
+        let r_y = z_up_to_gltf_quat(prop.local_rot).normalize().to_xyzw_f32();
+        let ep_node = nodes.len();
+        nodes.push(json!({
+            "name": format!("PROP_{}", prop.name),
+            "mesh": mesh_idx,
+            "translation": t_y,
+            "rotation": r_y,
+            "extras": { "bonedry_equipped_prop": true, "socket": prop.socket_name }
+        }));
+        if let Some(arr) = nodes[p_node].get_mut("children").and_then(|v| v.as_array_mut()) {
+            arr.push(json!(ep_node));
+        } else {
+            nodes[p_node]["children"] = json!([ep_node]);
+        }
+    }
+
     nodes[0]["children"] = json!(root_children);
 
     // Optional baked animation clip(s) — exports ALL clips in `pack_clips([...])` + gameplay events/hitboxes!

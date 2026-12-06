@@ -1,5 +1,5 @@
 use crate::cloth::ClothGarment3D;
-use crate::gamedev::Socket3D;
+use crate::gamedev::{EquippedProp3D, Socket3D};
 use crate::math::{Mat3, Quat, Transform, Vec3};
 use crate::mesh::TriMesh;
 use serde::{Deserialize, Serialize};
@@ -246,6 +246,9 @@ pub struct RigGraph {
     /// Named weapon/prop/VFX attachment sockets bound to rig links.
     #[serde(default)]
     pub sockets: Vec<Socket3D>,
+    /// Visual/physical weapon & prop meshes equipped onto sockets.
+    #[serde(default)]
+    pub equipped_props: Vec<EquippedProp3D>,
 }
 
 impl RigGraph {
@@ -263,6 +266,7 @@ impl RigGraph {
             skinned_meshes: Vec::new(),
             cloths: Vec::new(),
             sockets: Vec::new(),
+            equipped_props: Vec::new(),
         }
     }
 

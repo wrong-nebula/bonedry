@@ -84,14 +84,18 @@ Export (single-turn fused):
     | policy_rollout("pol2d.bdpol.json", ...) | policy_blend("pol2d.bdpol.json", ...) | smooth(...) | avoid_collisions(...) | lint(swept_collision=true, skin_fold=true, foot_slide=true)
   2D<->3D Bridge: extrude_3d(depth=0.05) | project_2d(plane="xz"|"xy")
   Cloth (3D & 2D): cloth_cape(...) | cloth_skirt(...) | cloth_panel(...) | cloth_sim(wind=..., gust=..., substeps=8)
-  Gamedev (3D & 2D): socket("name", parent="bone", at=...) | idle_breathe(amp=1.0) | run_cycle(speed=3.2, stride=1.25)
+  Gamedev (3D & 2D): socket("name", parent="bone", at=...) | equip("sword"|"greatsword"|"axe"|"staff"|"shield"|"rifle", socket="weapon_R")
+    | look_at(target=..., weight=1.0) | two_hand_grip(arm="left") | idle_breathe(amp=1.0) | run_cycle(speed=3.2, stride=1.25)
     | swing_attack(arm="right"|"left", damage=25, radius=0.22) | hit_react(dir=..., strength=1.0)
+    | jump_arc(height=0.65, forward=0.6) | dodge_roll(dir=..., distance=1.35) | crouch_walk(...) | strafe_pack(eight_way=false)
+    | quadruped_rig("wolf") | quadruped_gait("trot"|"gallop", speed=4.2) | scale_rig(0.65)
     | mirror_clip(name=...) | additive_layer(overlay, mask=[...], weight=1.0) | root_motion("extract"|"in_place")
+    | load_anim("mocap.glb") | retarget(src_clip, foot_lock=true) | state_machine(entry="idle", transitions=[("idle","run",0.15,"speed>0.5")])
     | event("name", at=0.2, value=...) | hitbox("name", bone="forearm_R", from=0.18, to=0.35, radius=0.22, damage=25, kind="hitbox"|"hurtbox"|"iframe")
     | swap_slot("slot_head", at=0.2, attachment="blink") | pack_clips([idle, walk, run, attack])
   Props & Ropes: rope_3d("r", from=..., to=..., segments=8, pin_end=false) | prop_chest("c") | prop_door("d")
     | rope_2d("r", from=..., to=..., segments=8, pin_end=false) | prop_chest_2d("c") | prop_sign("s")
-  2D Exports: .png (8-frame 2D), .svg, .anim.svg, .bd2d.json, .spine.json, .godot2d.tscn, .unity2d.json, .puffer2d.py, .glb
+  Exports: .png, .glb, .godot.glb, .godot.tscn, .unity.glb, .ue.glb, .usda, .mjcf, .urdf, .svg, .anim.svg, .spine.json, .godot2d.tscn, .unity2d.json, .bd2d.json
 "#;
 
 /// GBNF grammar for constrained LLM decoding (`bonedry spec --gbnf`).

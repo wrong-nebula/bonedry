@@ -1,6 +1,6 @@
 use crate::d2::cloth::ClothGarment2D;
 use crate::d2::math::{angle_diff, Rot2, Transform2D, Vec2};
-use crate::gamedev::Socket2D;
+use crate::gamedev::{EquippedProp2D, Socket2D};
 use crate::d2::shape::{Mesh2D, Shape2D};
 use crate::rig::{JointId, LinkId};
 use serde::{Deserialize, Serialize};
@@ -263,6 +263,9 @@ pub struct Rig2D {
     /// Named 2D weapon/prop/VFX attachment sockets bound to rig links.
     #[serde(default)]
     pub sockets: Vec<Socket2D>,
+    /// Visual/physical 2D weapon & prop meshes equipped onto sockets.
+    #[serde(default)]
+    pub equipped_props: Vec<EquippedProp2D>,
 }
 
 impl Rig2D {
@@ -286,6 +289,7 @@ impl Rig2D {
             skinned_meshes: Vec::new(),
             cloths: Vec::new(),
             sockets: Vec::new(),
+            equipped_props: Vec::new(),
         }
     }
 

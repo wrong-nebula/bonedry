@@ -1,7 +1,8 @@
 use bonedry_bind::{bake_twist_bones, TwistBakeSpec};
 use bonedry_core::{
-    AddonManifest, BoneDryAddon, Clip2D, ExportArtifact, ExportContext, ExportContext2D,
+    AddonManifest, BoneDryAddon, Clip, Clip2D, ExportArtifact, ExportContext, ExportContext2D,
     ExporterAddon, LinkId, LintIssue, LintReport, LintSeverity, Rig2D, RigGraph, RigProfileAddon,
+    StateMachineSpec,
 };
 use bonedry_export::export_glb_bytes;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -576,10 +577,178 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
 
     if !all_clips_vec.is_empty() {
         let _ = writeln!(out, "[node name=\"AnimationPlayer\" type=\"AnimationPlayer\" parent=\".\"]");
-        let _ = writeln!(out, "libraries = {{ \"\": SubResource(\"AnimationLibrary_1\") }}");
+        let _ = writeln!(out, "libraries = {{ \"\": SubResource(\"AnimationLibrary_1\") }}\n");
+    }
+    if let Some(sm) = clip.and_then(|c| c.state_machine.as_ref()) {
+        emit_godot_state_machine_resources(&mut out, sm);
+        let _ = writeln!(out, "[node name=\"AnimationTree\" type=\"AnimationTree\" parent=\".\"]");
+        let _ = writeln!(out, "tree_root = SubResource(\"StateMachine_1\")");
+        let _ = writeln!(out, "anim_player = NodePath(\"../AnimationPlayer\")");
+        let _ = writeln!(out, "active = true\n");
     }
 
     out
+}
+
+fn emit_godot_state_machine_resources(out: &mut String, sm: &StateMachineSpec) {
+    for (si, st) in sm.states.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "[sub_resource type=\"AnimationNodeAnimation\" id=\"SMState_{si}\"]"
+        );
+        let _ = writeln!(out, "animation = &\"{}\"\n", st.clip_name);
+    }
+    for (ti, tr) in sm.transitions.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "[sub_resource type=\"AnimationNodeStateMachineTransition\" id=\"SMTrans_{ti}\"]"
+        );
+        let _ = writeln!(out, "xfade_time = {:.3}", tr.blend_s);
+        if !tr.condition.is_empty() {
+            let _ = writeln!(out, "advance_expression = \"{}\"", tr.condition);
+        }
+        if tr.exit_time.is_some() {
+            let _ = writeln!(out, "switch_mode = 2");
+        }
+        let _ = writeln!(out);
+    }
+    let _ = writeln!(
+        out,
+        "[sub_resource type=\"AnimationNodeStateMachine\" id=\"StateMachine_1\"]"
+    );
+    for (si, st) in sm.states.iter().enumerate() {
+        let _ = writeln!(out, "states/{}/node = SubResource(\"SMState_{si}\")", st.name);
+        let _ = writeln!(
+            out,
+            "states/{}/position = Vector2({:.1}, {:.1})",
+            st.name, st.position[0], st.position[1]
+        );
+    }
+    let mut trans_entries: Vec<String> = Vec::with_capacity(sm.transitions.len() + 1);
+    if !sm.entry_state.is_empty() {
+        trans_entries.push(format!("\"Start\", \"{}\", SubResource(\"SMTrans_0\")", sm.entry_state));
+    }
+    for (ti, tr) in sm.transitions.iter().enumerate() {
+        trans_entries.push(format!(
+            "\"{}\", \"{}\", SubResource(\"SMTrans_{ti}\")",
+            tr.from, tr.to
+        ));
+    }
+    let _ = writeln!(out, "transitions = [{}]\n", trans_entries.join(", "));
+}
+
+/// Emit a drop-in Godot 4 3D `.godot.tscn` scene with companion `.glb` reference, `BoneAttachment3D` +
+/// `Marker3D` sockets, `Area3D` + `CollisionShape3D` hitboxes, and `AnimationTree` (`AnimationNodeStateMachine`).
+#[must_use]
+pub fn emit_godot3d_tscn(rig: &RigGraph, clip: Option<&Clip>, glb_filename: &str) -> String {
+    let mut out = String::with_capacity(4096);
+    let _ = writeln!(out, "[gd_scene load_steps=4 format=3]\n");
+    let _ = writeln!(
+        out,
+        "[ext_resource type=\"PackedScene\" path=\"res://{glb_filename}\" id=\"Model_1\"]\n"
+    );
+
+    let all_clips_vec: Vec<&Clip> = clip.map(|c| c.all_clips()).unwrap_or_default();
+    let mut all_hitboxes: Vec<(String, LinkId, bonedry_core::Vec3, f64)> = Vec::new();
+    for c in &all_clips_vec {
+        for hb in &c.hitboxes {
+            if !all_hitboxes.iter().any(|(n, _, _, _)| n == &hb.name) {
+                all_hitboxes.push((hb.name.clone(), hb.bone, hb.local_offset, hb.radius));
+            }
+        }
+    }
+    for (hbi, (_, _, _, rad)) in all_hitboxes.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "[sub_resource type=\"SphereShape3D\" id=\"HitboxShape3D_{hbi}\"]"
+        );
+        let _ = writeln!(out, "radius = {:.4}\n", rad.max(0.05));
+    }
+    if let Some(sm) = clip.and_then(|c| c.state_machine.as_ref()) {
+        emit_godot_state_machine_resources(&mut out, sm);
+    }
+
+    let _ = writeln!(out, "[node name=\"{}\" type=\"Node3D\"]\n", rig.name);
+    let _ = writeln!(
+        out,
+        "[node name=\"Model\" parent=\".\" instance=ExtResource(\"Model_1\")]\n"
+    );
+
+    for sock in &rig.sockets {
+        let bone_name = rig.links.get(sock.parent.0).map(|l| l.name.as_str()).unwrap_or("root");
+        let _ = writeln!(
+            out,
+            "[node name=\"Attach_{}\" type=\"BoneAttachment3D\" parent=\"Model\"]",
+            sock.name
+        );
+        let _ = writeln!(out, "bone_name = \"{bone_name}\"\n");
+        let _ = writeln!(
+            out,
+            "[node name=\"SOCKET_{}\" type=\"Marker3D\" parent=\"Model/Attach_{}\"]",
+            sock.name, sock.name
+        );
+        // Z-up -> Godot Y-up (x, z, -y)
+        let _ = writeln!(
+            out,
+            "transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {:.4}, {:.4}, {:.4})\n",
+            sock.local_offset.x, sock.local_offset.z, -sock.local_offset.y
+        );
+    }
+
+    for (hbi, (hb_name, bone, off, _)) in all_hitboxes.iter().enumerate() {
+        let bone_name = rig.links.get(bone.0).map(|l| l.name.as_str()).unwrap_or("root");
+        let _ = writeln!(
+            out,
+            "[node name=\"HitboxAttach_{hb_name}\" type=\"BoneAttachment3D\" parent=\"Model\"]"
+        );
+        let _ = writeln!(out, "bone_name = \"{bone_name}\"\n");
+        let _ = writeln!(
+            out,
+            "[node name=\"hitbox_{hb_name}\" type=\"Area3D\" parent=\"Model/HitboxAttach_{hb_name}\"]"
+        );
+        let _ = writeln!(
+            out,
+            "transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, {:.4}, {:.4}, {:.4})",
+            off.x, off.z, -off.y
+        );
+        let _ = writeln!(out, "monitoring = false\n");
+        let _ = writeln!(
+            out,
+            "[node name=\"shape\" type=\"CollisionShape3D\" parent=\"Model/HitboxAttach_{hb_name}/hitbox_{hb_name}\"]"
+        );
+        let _ = writeln!(out, "shape = SubResource(\"HitboxShape3D_{hbi}\")\n");
+    }
+
+    if clip.and_then(|c| c.state_machine.as_ref()).is_some() {
+        let _ = writeln!(out, "[node name=\"AnimationTree\" type=\"AnimationTree\" parent=\".\"]");
+        let _ = writeln!(out, "tree_root = SubResource(\"StateMachine_1\")");
+        let _ = writeln!(out, "anim_player = NodePath(\"../Model/AnimationPlayer\")");
+        let _ = writeln!(out, "active = true\n");
+    }
+
+    out
+}
+
+pub struct Godot3DTscnExporter;
+
+impl ExporterAddon for Godot3DTscnExporter {
+    fn id(&self) -> &str { "godot.3d.tscn" }
+    fn extensions(&self) -> &[&str] { &[".godot.tscn"] }
+    fn export(&self, ctx: &ExportContext<'_>) -> Result<Vec<ExportArtifact>, String> {
+        let fname = ctx
+            .requested_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("rig.godot.tscn");
+        let stem = fname.strip_suffix(".godot.tscn").unwrap_or(fname);
+        let glb_name = format!("{stem}.godot.glb");
+        let tscn = emit_godot3d_tscn(ctx.rig, ctx.clip, &glb_name);
+        Ok(vec![ExportArtifact {
+            path: ctx.requested_path.clone(),
+            bytes: tscn.into_bytes(),
+            mime: "text/plain".into(),
+        }])
+    }
 }
 
 pub struct Godot2DTscnExporter;
@@ -610,13 +779,17 @@ impl BoneDryAddon for GodotAddon {
             id: "bonedry-godot".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             description: "Godot 4 3D (.godot.glb + .bonemap.tres) and 2D (Skeleton2D/Polygon2D .godot2d.tscn) exporter & profile".into(),
-            extensions: vec![".godot.glb".into(), ".godot2d.tscn".into()],
+            extensions: vec![".godot.glb".into(), ".godot.tscn".into(), ".godot2d.tscn".into()],
             profiles: vec!["godot4.humanoid".into(), "godot4.skeleton2d".into()],
         }
     }
 
     fn exporters(&self) -> Vec<Box<dyn ExporterAddon>> {
-        vec![Box::new(GodotGlbExporter), Box::new(Godot2DTscnExporter)]
+        vec![
+            Box::new(GodotGlbExporter),
+            Box::new(Godot3DTscnExporter),
+            Box::new(Godot2DTscnExporter),
+        ]
     }
 
     fn rig_profiles(&self) -> Vec<Box<dyn RigProfileAddon>> {

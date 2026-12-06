@@ -111,6 +111,19 @@ python3 rl/train_puffer_rig.py --env-py examples/forma_planner/arm.puffer.py --o
     - Bundle full character animation sets with `pack_clips([slash, idle, walk, run])`, attach engine sockets (`socket(...)` → UE5/glTF `SOCKET_*`, Godot `Marker2D`, Spine socket bones), extract or zero root motion (`root_motion("extract"|"in_place")`), and author gameplay `event(...)`, `hitbox(...)` (`hitbox`/`hurtbox`/`iframe` → Godot `Area2D` + `monitoring` tracks, glTF `extras.bonedry`, Spine native `events`), and 2D `swap_slot(...)` timelines.
     - Action & layering motion library: `idle_breathe`, `run_cycle`, `swing_attack` (4-beat anticipation/strike/hitstop/recovery with auto hitbox, events, and rendered 2D/3D golden weapon smear ribbons), `hit_react` (+ i-frames), `mirror_clip`, and masked subtree `additive_layer` (e.g. upper-body sword slash layered onto lower-body run).
     - Interactive world props & XPBD ropes (`rope_3d`, `rope_2d`, `prop_chest`, `prop_chest_2d`, `prop_door`, `prop_sign`), live hot-reload CLI (`bonedry watch --out ... script.bd`), and an interactive **Live 3D Orbit & Clip Player** in `web/index.html`.
+    - **Weapon Equipping, Two-Hand & Look-At IK, Traversal Suite, State Machines & Retargeting:** Mount procedural 3D/2D weapons (`equip("sword"|"greatsword"|"axe"|"staff"|"shield"|"rifle")`) onto sockets with blade-derived smear ribbons & hitboxes, lock off-hand grips (`two_hand_grip`) and head/spine aim (`look_at`), generate full traversal packs (`jump_arc`, `dodge_roll` + i-frames, `crouch_walk`, 4/8-way `strafe_pack`, and 15-link 3D `quadruped_rig` + `quadruped_gait("trot"|"gallop")`), wire declarative `state_machine(...)` graphs into drop-in **Godot 4 3D `.godot.tscn` (`AnimationTree` + `AnimationNodeStateMachine`)**, Unity, and UE5 exports, and import/retarget external animated `.glb` clips (`load_anim`, `retarget` 3D→3D and 3D→2D with proportional hip scaling & foot-locking).
+
+<p align="center">
+  <img src="assets/readme_3d_knight_equipped.png" alt="BoneDry 3D Greatsword Knight: Socket Equip + Two-Hand Grip IK + Blade-Derived Smear Fan + XPBD Cape rendered in pure Rust" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/readme_2d_knight_equipped.png" alt="BoneDry 2D Greatsword Knight: Two-Hand Grip IK + Blade-Derived Hitbox & Golden Smear Trail rendered in pure Rust" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/readme_3d_quadruped_gallop.png" alt="BoneDry 3D Articulated 15-Link Quadruped Wolf Rotary Gallop rendered in pure Rust" width="100%" />
+</p>
 
 <p align="center">
   <img src="assets/readme_3d_combat_hero.png" alt="BoneDry 3D Combat Hero: Upper-Body Sword Slash Layered onto Run + Weapon Smear Fan + XPBD Cloth Cape rendered in pure Rust" width="100%" />

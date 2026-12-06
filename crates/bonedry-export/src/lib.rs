@@ -10,5 +10,5 @@ pub use d2::{
     project_rig_3d_to_2d,
 };
 pub use glb_export::{export_glb_bytes, GlbExporter};
-pub use glb_import::{import_glb_bytes, ImportedPart};
+pub use glb_import::{import_glb_animated_bytes, import_glb_bytes, ImportedPart};
 pub use registry::AddonRegistry;

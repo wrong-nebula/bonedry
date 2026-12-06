@@ -7,10 +7,16 @@ pub mod locomotion;
 pub mod procedural;
 pub mod rig_rl2d;
 pub mod spring;
+pub mod traversal2d;
 
 pub use gamedev2d::{
-    apply_additive_layer_2d, apply_root_motion_2d, generate_hit_react_2d,
-    generate_idle_breathe_2d, generate_run_cycle_2d, generate_swing_attack_2d, mirror_clip_2d,
+    apply_additive_layer_2d, apply_look_at_2d, apply_root_motion_2d, apply_two_hand_grip_2d,
+    generate_hit_react_2d, generate_idle_breathe_2d, generate_run_cycle_2d,
+    generate_swing_attack_2d, mirror_clip_2d,
+};
+pub use traversal2d::{
+    generate_crouch_walk_2d, generate_dodge_roll_2d, generate_jump_arc_2d,
+    generate_quadruped_gait_2d, generate_strafe_pack_2d,
 };
 
 pub use inertialize::transition_inertial_quintic_2d;

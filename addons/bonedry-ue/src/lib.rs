@@ -1,7 +1,8 @@
 use bonedry_bind::{bake_twist_bones, TwistBakeSpec};
 use bonedry_core::{
     AddonManifest, BoneDryAddon, Clip, ExportArtifact, ExportContext, ExporterAddon, LintIssue,
-    LintReport, LintRuleAddon, LintSeverity, RigGraph, RigProfileAddon, TriMesh, Vec3,
+    LintReport, LintRuleAddon, LintSeverity, RigGraph, RigProfileAddon, StateMachineSpec, TriMesh,
+    Vec3,
 };
 use bonedry_export::export_glb_bytes;
 use bonedry_usd::{emit_usda, UsdExportOptions};
@@ -36,6 +37,10 @@ pub struct Ue5RetargetMap {
     pub root_motion_speed_mps: Option<f64>,
     /// Mapping from UE5 Quinn/Manny Mannequin bone name -> BoneDry source bone name.
     pub mannequin_bone_map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sockets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_machine: Option<StateMachineSpec>,
     pub interchange_notes: Vec<String>,
 }
 
@@ -82,6 +87,8 @@ pub fn build_ue5_retarget_map(
         baked_twist_bones: baked_twists,
         root_motion_speed_mps: clip.and_then(|c| c.declared_speed_mps),
         mannequin_bone_map: map,
+        sockets: rig.sockets.iter().map(|s| format!("SOCKET_{}", s.name)).collect(),
+        state_machine: clip.and_then(|c| c.state_machine.clone()),
         interchange_notes: vec![
             "Import .ue.glb or .ue.usda via UE5 Interchange; 4-influence skinning and twist bones pre-baked for GPU LBS.".into(),
             "UE 5.5/5.6 note: morph targets require glTF Interchange plugin; UE 5.7+ supports native morph & UsdSkel.".into(),

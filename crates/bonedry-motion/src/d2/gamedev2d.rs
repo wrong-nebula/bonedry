@@ -241,14 +241,31 @@ pub fn generate_swing_attack_2d(
         value: None,
     });
     if let Some(fa) = strike_farm {
-        let len = rig.links[fa.0].bone_length.unwrap_or(0.24);
+        let (hb_off, hb_rad, sm_base, sm_tip) = if let Some(prop) =
+            rig.equipped_props.iter().find(|p| p.parent == fa)
+        {
+            let p_tf = Transform2D::from_pos_angle(prop.local_offset, prop.local_angle);
+            let b = p_tf.transform_point(prop.base_local);
+            let tip = p_tf.transform_point(prop.tip_local);
+            let mid = (b + tip) * 0.5;
+            let rad = ((tip - b).length() * 0.30).max(reach_radius).max(0.14);
+            (mid, rad, b, tip)
+        } else {
+            let len = rig.links[fa.0].bone_length.unwrap_or(0.24);
+            (
+                Vec2::new(len * 1.45, 0.0),
+                reach_radius.max(0.10),
+                Vec2::new(len * 0.45, 0.0),
+                Vec2::new(len * 2.15, 0.0),
+            )
+        };
         clip.hitboxes.push(HitboxWindow2D {
             name: "weapon_slash".into(),
             bone: fa,
             start_time: dur * t_wind,
             end_time: dur * t_hitstop,
-            local_offset: Vec2::new(len * 1.45, 0.0),
-            radius: reach_radius.max(0.10),
+            local_offset: hb_off,
+            radius: hb_rad,
             damage: damage.max(1.0),
             kind: HitboxKind::Hitbox,
         });
@@ -257,8 +274,8 @@ pub fn generate_swing_attack_2d(
             bone: fa,
             start_time: dur * t_wind,
             end_time: dur * t_strike,
-            base_local: Vec2::new(len * 0.45, 0.0),
-            tip_local: Vec2::new(len * 2.15, 0.0),
+            base_local: sm_base,
+            tip_local: sm_tip,
             color: [1.0, 0.76, 0.24, 0.58],
         });
     }
@@ -499,5 +516,78 @@ pub fn apply_root_motion_2d(rig: &Rig2D, clip: &mut Clip2D, mode: RootMotionMode
                 }
             }
         }
+    }
+}
+
+/// Apply 2D weighted torso/head Look-At rotation toward `target_world` across every frame.
+pub fn apply_look_at_2d(rig: &Rig2D, clip: &mut Clip2D, target_world: Vec2, weight: f64) {
+    let w = weight.clamp(0.0, 1.0);
+    if w < 1e-4 || clip.times.is_empty() {
+        return;
+    }
+    let Some(head_id) = rig.link_id("head") else { return };
+    let Some(hi) = clip.link_tracks.iter().position(|t| t.link_id == head_id) else { return };
+    let n = clip.num_frames();
+    for fi in 0..n {
+        let pos = clip.link_tracks[hi].positions[fi];
+        let to_t = target_world - pos;
+        if to_t.length_sq() < 1e-6 {
+            continue;
+        }
+        // Head bone points +Y at rest (angle = +PI/2); facing right (+X) corresponds to angle = PI/2
+        let aim_ang = to_t.y.atan2(to_t.x);
+        let delta = aim_ang.clamp(-0.75, 0.75) * w;
+        clip.link_tracks[hi].angles[fi] += delta;
+    }
+}
+
+/// Lock the off-hand 2D 2-bone arm (`upper_arm_L`/`forearm_L` or `_R`) onto an equipped 2D weapon's
+/// `offhand_grip_local` via analytic 2D 2-bone IK on every frame.
+pub fn apply_two_hand_grip_2d(
+    rig: &Rig2D,
+    clip: &mut Clip2D,
+    prop_name: Option<&str>,
+    offhand_arm: &str,
+) {
+    let prop = match prop_name {
+        Some(nm) => rig.equipped_props.iter().find(|p| p.name == nm),
+        None => rig.equipped_props.iter().find(|p| p.offhand_grip_local.is_some()),
+    };
+    let Some(prop) = prop else { return };
+    let Some(grip_local) = prop.offhand_grip_local else { return };
+
+    let is_right = offhand_arm.eq_ignore_ascii_case("right") || offhand_arm.eq_ignore_ascii_case("r");
+    let Some(ua_id) = rig.link_id(if is_right { "upper_arm_R" } else { "upper_arm_L" }) else {
+        return;
+    };
+    let Some(fa_id) = rig.link_id(if is_right { "forearm_R" } else { "forearm_L" }) else {
+        return;
+    };
+    let Some(ua_ti) = clip.link_tracks.iter().position(|t| t.link_id == ua_id) else { return };
+    let Some(fa_ti) = clip.link_tracks.iter().position(|t| t.link_id == fa_id) else { return };
+    let Some(wp_ti) = clip.link_tracks.iter().position(|t| t.link_id == prop.parent) else { return };
+
+    let l1 = rig.links[ua_id.0].bone_length.unwrap_or(0.28).max(0.10);
+    let l2 = rig.links[fa_id.0].bone_length.unwrap_or(0.24).max(0.10);
+    let prop_tf = Transform2D::from_pos_angle(prop.local_offset, prop.local_angle);
+    let n = clip.num_frames();
+    for fi in 0..n {
+        let wp_tf = Transform2D::from_pos_angle(
+            clip.link_tracks[wp_ti].positions[fi],
+            clip.link_tracks[wp_ti].angles[fi],
+        );
+        let target = wp_tf.compose(&prop_tf).transform_point(grip_local);
+        let shoulder = clip.link_tracks[ua_ti].positions[fi];
+        let d_vec = target - shoulder;
+        let dist = d_vec.length().clamp((l1 - l2).abs() + 1e-3, (l1 + l2) * 0.995);
+        let base_ang = d_vec.y.atan2(d_vec.x);
+        let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
+        let a = cos_a.acos();
+        let u_ang = base_ang - a; // natural downward elbow bend in side-view
+        let elbow = shoulder + Vec2::from_angle(u_ang) * l1;
+        let f_ang = (target - elbow).y.atan2((target - elbow).x);
+        clip.link_tracks[ua_ti].angles[fi] = u_ang;
+        clip.link_tracks[fa_ti].positions[fi] = elbow;
+        clip.link_tracks[fa_ti].angles[fi] = f_ang;
     }
 }

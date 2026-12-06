@@ -1,5 +1,7 @@
 use crate::cloth::ClothTrack3D;
-use crate::gamedev::{AnimEvent, HitboxWindow3D, RootMotionMode, SmearArc3D};
+use crate::gamedev::{
+    AnimEvent, HitboxWindow3D, RootMotionMode, SmearArc3D, StateMachineSpec,
+};
 use crate::math::{Aabb, Quat, Transform, Vec3};
 use crate::rig::{JointId, LinkId, RigGraph};
 use serde::{Deserialize, Serialize};
@@ -43,6 +45,9 @@ pub struct Clip {
     /// Additional clips bundled via `pack_clips([...])` for multi-clip engine export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packed_clips: Vec<Clip>,
+    /// Optional declarative animation state machine graph for game-engine export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_machine: Option<StateMachineSpec>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -69,6 +74,7 @@ impl Clip {
             smear_arcs: Vec::new(),
             root_motion_mode: RootMotionMode::None,
             packed_clips: Vec::new(),
+            state_machine: None,
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }

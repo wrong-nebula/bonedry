@@ -2,9 +2,12 @@
 //! Windows, 2D Slot Swaps, Weapon Smear Arcs, and Root Motion modes.
 
 use crate::d2::math::Vec2;
+use crate::d2::Mesh2D;
 use crate::math::{Quat, Vec3};
+use crate::mesh::TriMesh;
 use crate::rig::LinkId;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Attachment socket on a 3D [`crate::RigGraph`] (UE5 Socket / Godot BoneAttachment3D / Unity Transform).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,4 +117,69 @@ pub enum RootMotionMode {
     InPlace,
     /// Bake world-space travel displacement (`declared_speed_mps`) cleanly onto the root track.
     Extract,
+}
+
+/// Visual/physical weapon or prop mesh mounted directly on a 3D [`Socket3D`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EquippedProp3D {
+    pub name: String,
+    pub socket_name: String,
+    pub parent: LinkId,
+    pub local_offset: Vec3,
+    pub local_rot: Quat,
+    #[serde(skip)]
+    pub mesh: Arc<TriMesh>,
+    /// Blade/barrel base in prop-local space (used to derive smear ribbons & hitboxes).
+    pub base_local: Vec3,
+    /// Blade/barrel tip in prop-local space (used to derive smear ribbons & hitboxes).
+    pub tip_local: Vec3,
+    /// Optional off-hand grip point in prop-local space (used by `two_hand_grip` IK).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offhand_grip_local: Option<Vec3>,
+}
+
+/// Visual/physical weapon or prop mesh mounted directly on a 2D [`Socket2D`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EquippedProp2D {
+    pub name: String,
+    pub socket_name: String,
+    pub parent: LinkId,
+    pub local_offset: Vec2,
+    pub local_angle: f64,
+    #[serde(skip)]
+    pub mesh: Arc<Mesh2D>,
+    pub base_local: Vec2,
+    pub tip_local: Vec2,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offhand_grip_local: Option<Vec2>,
+    pub z_order: i32,
+}
+
+/// Declarative animation state node for game-engine state machines (Godot `AnimationTree`, Unity Animator, UE5 StateMachine).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StateNodeSpec {
+    pub name: String,
+    pub clip_name: String,
+    pub looped: bool,
+    pub position: [f32; 2],
+}
+
+/// Declarative transition between two animation states.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StateTransitionSpec {
+    pub from: String,
+    pub to: String,
+    pub blend_s: f64,
+    pub condition: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_time: Option<f64>,
+}
+
+/// Declarative animation state machine graph attached to a multi-clip character pack.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StateMachineSpec {
+    pub name: String,
+    pub entry_state: String,
+    pub states: Vec<StateNodeSpec>,
+    pub transitions: Vec<StateTransitionSpec>,
 }

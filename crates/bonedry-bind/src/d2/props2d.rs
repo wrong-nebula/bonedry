@@ -236,3 +236,140 @@ pub fn build_sign_prop_2d(name: impl Into<String>) -> Result<Rig2D, String> {
     rig.add_contact_exclude(br, sb);
     Ok(rig)
 }
+
+fn poly_weapon_2d(name: impl Into<String>, pts: Vec<Vec2>, color: [f32; 3]) -> Arc<Mesh2D> {
+    let mut m = Mesh2D::make_polygon(name, &pts);
+    m.style.fill = [color[0], color[1], color[2], 1.0];
+    m.style.stroke = Some(([0.12, 0.14, 0.18, 1.0], 0.012));
+    Arc::new(m)
+}
+
+/// Procedural 2D weapon / prop geometry for socket equipping (`sword`, `greatsword`, `axe`, `staff`, `shield`, `rifle`).
+/// Returns `(mesh, base_local, tip_local, offhand_grip_local)` with primary hand grip at origin and blade along `+X`.
+#[allow(clippy::type_complexity)]
+pub fn build_weapon_prop_2d(
+    preset: &str,
+    name: impl Into<String>,
+    scale: f64,
+    color: Option<[f32; 3]>,
+) -> Result<(Arc<Mesh2D>, Vec2, Vec2, Option<Vec2>), String> {
+    let s = scale.clamp(0.2, 4.0);
+    let nm = name.into();
+    match preset.to_ascii_lowercase().as_str() {
+        "sword" => {
+            let pts = vec![
+                Vec2::new(-0.12 * s, -0.022 * s),
+                Vec2::new(0.08 * s, -0.022 * s),
+                Vec2::new(0.08 * s, -0.10 * s),
+                Vec2::new(0.13 * s, -0.10 * s),
+                Vec2::new(0.13 * s, -0.036 * s),
+                Vec2::new(0.76 * s, -0.028 * s),
+                Vec2::new(0.88 * s, 0.0),
+                Vec2::new(0.76 * s, 0.028 * s),
+                Vec2::new(0.13 * s, 0.036 * s),
+                Vec2::new(0.13 * s, 0.10 * s),
+                Vec2::new(0.08 * s, 0.10 * s),
+                Vec2::new(0.08 * s, 0.022 * s),
+                Vec2::new(-0.12 * s, 0.022 * s),
+            ];
+            let col = color.unwrap_or([0.80, 0.85, 0.92]);
+            Ok((poly_weapon_2d(nm, pts, col), Vec2::new(0.12 * s, 0.0), Vec2::new(0.88 * s, 0.0), None))
+        }
+        "greatsword" | "claymore" => {
+            let pts = vec![
+                Vec2::new(-0.26 * s, -0.028 * s),
+                Vec2::new(0.10 * s, -0.028 * s),
+                Vec2::new(0.10 * s, -0.15 * s),
+                Vec2::new(0.16 * s, -0.15 * s),
+                Vec2::new(0.16 * s, -0.056 * s),
+                Vec2::new(1.08 * s, -0.044 * s),
+                Vec2::new(1.24 * s, 0.0),
+                Vec2::new(1.08 * s, 0.044 * s),
+                Vec2::new(0.16 * s, 0.056 * s),
+                Vec2::new(0.16 * s, 0.15 * s),
+                Vec2::new(0.10 * s, 0.15 * s),
+                Vec2::new(0.10 * s, 0.028 * s),
+                Vec2::new(-0.26 * s, 0.028 * s),
+            ];
+            let col = color.unwrap_or([0.84, 0.88, 0.95]);
+            Ok((
+                poly_weapon_2d(nm, pts, col),
+                Vec2::new(0.16 * s, 0.0),
+                Vec2::new(1.24 * s, 0.0),
+                Some(Vec2::new(-0.18 * s, 0.0)),
+            ))
+        }
+        "axe" | "battleaxe" => {
+            let pts = vec![
+                Vec2::new(-0.14 * s, -0.024 * s),
+                Vec2::new(0.62 * s, -0.024 * s),
+                Vec2::new(0.58 * s, -0.16 * s),
+                Vec2::new(0.84 * s, -0.13 * s),
+                Vec2::new(0.88 * s, 0.0),
+                Vec2::new(0.84 * s, 0.13 * s),
+                Vec2::new(0.58 * s, 0.16 * s),
+                Vec2::new(0.62 * s, 0.024 * s),
+                Vec2::new(-0.14 * s, 0.024 * s),
+            ];
+            let col = color.unwrap_or([0.68, 0.56, 0.42]);
+            Ok((
+                poly_weapon_2d(nm, pts, col),
+                Vec2::new(0.55 * s, 0.0),
+                Vec2::new(0.88 * s, 0.0),
+                Some(Vec2::new(0.22 * s, 0.0)),
+            ))
+        }
+        "staff" => {
+            let pts = vec![
+                Vec2::new(-0.24 * s, -0.024 * s),
+                Vec2::new(1.08 * s, -0.024 * s),
+                Vec2::new(1.16 * s, -0.08 * s),
+                Vec2::new(1.26 * s, 0.0),
+                Vec2::new(1.16 * s, 0.08 * s),
+                Vec2::new(1.08 * s, 0.024 * s),
+                Vec2::new(-0.24 * s, 0.024 * s),
+            ];
+            let col = color.unwrap_or([0.64, 0.46, 0.24]);
+            Ok((
+                poly_weapon_2d(nm, pts, col),
+                Vec2::new(0.60 * s, 0.0),
+                Vec2::new(1.26 * s, 0.0),
+                Some(Vec2::new(0.30 * s, 0.0)),
+            ))
+        }
+        "shield" => {
+            let pts = vec![
+                Vec2::new(-0.04 * s, -0.22 * s),
+                Vec2::new(0.08 * s, -0.22 * s),
+                Vec2::new(0.14 * s, 0.0),
+                Vec2::new(0.08 * s, 0.22 * s),
+                Vec2::new(-0.04 * s, 0.22 * s),
+            ];
+            let col = color.unwrap_or([0.32, 0.48, 0.78]);
+            Ok((poly_weapon_2d(nm, pts, col), Vec2::new(0.0, -0.20 * s), Vec2::new(0.0, 0.20 * s), None))
+        }
+        "rifle" => {
+            let pts = vec![
+                Vec2::new(-0.24 * s, -0.05 * s),
+                Vec2::new(0.04 * s, -0.04 * s),
+                Vec2::new(0.36 * s, -0.03 * s),
+                Vec2::new(0.36 * s, -0.018 * s),
+                Vec2::new(0.86 * s, -0.018 * s),
+                Vec2::new(0.86 * s, 0.022 * s),
+                Vec2::new(0.36 * s, 0.022 * s),
+                Vec2::new(0.36 * s, 0.055 * s),
+                Vec2::new(-0.24 * s, 0.04 * s),
+            ];
+            let col = color.unwrap_or([0.28, 0.32, 0.38]);
+            Ok((
+                poly_weapon_2d(nm, pts, col),
+                Vec2::new(0.18 * s, 0.0),
+                Vec2::new(0.86 * s, 0.0),
+                Some(Vec2::new(0.32 * s, 0.0)),
+            ))
+        }
+        other => Err(format!(
+            "unknown 2D weapon preset '{other}' (expected sword, greatsword, axe, staff, shield, or rifle)"
+        )),
+    }
+}

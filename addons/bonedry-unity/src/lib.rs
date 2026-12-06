@@ -2,7 +2,7 @@ use bonedry_bind::{bake_twist_bones, TwistBakeSpec};
 use bonedry_core::{
     AddonManifest, BoneDryAddon, Clip, Clip2D, ExportArtifact, ExportContext, ExportContext2D,
     ExporterAddon, JointKind2D, LintIssue, LintReport, LintSeverity, Rig2D, RigGraph,
-    RigProfileAddon, TriMesh, Vec3,
+    RigProfileAddon, StateMachineSpec, TriMesh, Vec3,
 };
 use bonedry_export::export_glb_bytes;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,8 @@ pub struct UnityAvatarDescriptor {
     pub baked_twist_bones: Vec<String>,
     pub human_body_bones: BTreeMap<String, String>,
     pub root_motion: UnityRootMotionMeta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animator_state_machine: Option<StateMachineSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +95,7 @@ pub fn build_unity_avatar_descriptor(
             clip_duration_s: clip.map(|c| c.duration).unwrap_or(0.0),
             bake_root_transform_y: true,
         },
+        animator_state_machine: clip.and_then(|c| c.state_machine.clone()),
     }
 }
 
@@ -292,6 +295,7 @@ pub fn emit_unity_2d_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>,
         "ikSolvers2D": rig.ik_constraints,
         "clip": clip,
         "clips": clips,
+        "stateMachine": clip.and_then(|c| c.state_machine.as_ref()),
     });
     serde_json::to_vec_pretty(&doc).map_err(|e| format!("failed to serialize .unity2d.json: {e}"))
 }

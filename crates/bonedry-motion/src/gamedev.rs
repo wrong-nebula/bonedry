@@ -326,14 +326,26 @@ pub fn generate_swing_attack_3d(
         value: None,
     });
     if let Some(fa) = strike_farm {
-        let tip = rig.links[fa.0].bone_tail_local.unwrap_or(Vec3::new(0.0, 0.0, 0.25));
+        let (hb_off, hb_rad, sm_base, sm_tip) = if let Some(prop) =
+            rig.equipped_props.iter().find(|p| p.parent == fa)
+        {
+            let p_tf = Transform::from_pos_rot(prop.local_offset, prop.local_rot);
+            let b = p_tf.transform_point(prop.base_local);
+            let tip = p_tf.transform_point(prop.tip_local);
+            let mid = (b + tip) * 0.5;
+            let rad = ((tip - b).length() * 0.32).max(reach_radius).max(0.14);
+            (mid, rad, b, tip)
+        } else {
+            let tip = rig.links[fa.0].bone_tail_local.unwrap_or(Vec3::new(0.0, 0.0, 0.25));
+            (tip * 1.4, reach_radius.max(0.10), tip * 0.4, tip * 2.2)
+        };
         clip.hitboxes.push(HitboxWindow3D {
             name: "weapon_slash".into(),
             bone: fa,
             start_time: dur * t_wind,
             end_time: dur * t_hitstop,
-            local_offset: tip * 1.4,
-            radius: reach_radius.max(0.10),
+            local_offset: hb_off,
+            radius: hb_rad,
             damage: damage.max(1.0),
             kind: HitboxKind::Hitbox,
         });
@@ -342,8 +354,8 @@ pub fn generate_swing_attack_3d(
             bone: fa,
             start_time: dur * t_wind,
             end_time: dur * t_strike,
-            base_local: tip * 0.4,
-            tip_local: tip * 2.2,
+            base_local: sm_base,
+            tip_local: sm_tip,
             color: [1.0, 0.72, 0.24, 0.65],
         });
     }
@@ -596,5 +608,147 @@ pub fn apply_root_motion_3d(rig: &RigGraph, clip: &mut Clip, mode: RootMotionMod
                 }
             }
         }
+    }
+}
+
+/// Apply weighted 3D spine/chest/head Look-At aiming toward `target_world` across every frame.
+pub fn apply_look_at_3d(rig: &RigGraph, clip: &mut Clip, target_world: Vec3, weight: f64) {
+    let w = weight.clamp(0.0, 1.0);
+    if w < 1e-4 || clip.times.is_empty() {
+        return;
+    }
+    let chain: &[(&str, f64)] = &[("spine", 0.20), ("chest", 0.30), ("head", 0.65)];
+    let n = clip.num_frames();
+    // Build parent-to-children map so rotating spine/chest carries descendant links cleanly
+    let mut children: HashMap<LinkId, Vec<LinkId>> = HashMap::new();
+    for j in &rig.joints {
+        if !j.is_loop_closure {
+            children.entry(j.parent).or_default().push(j.child);
+        }
+    }
+    let collect_desc = |root: LinkId| -> Vec<LinkId> {
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(u) = stack.pop() {
+            if let Some(ch) = children.get(&u) {
+                for &c in ch {
+                    out.push(c);
+                    stack.push(c);
+                }
+            }
+        }
+        out
+    };
+
+    for &(bname, share) in chain {
+        let Some(bid) = rig.link_id(bname) else { continue };
+        let desc = collect_desc(bid);
+        let Some(bi_idx) = clip.link_tracks.iter().position(|t| t.link_id == bid) else {
+            continue;
+        };
+        for fi in 0..n {
+            let pos = clip.link_tracks[bi_idx].positions[fi];
+            let rot = clip.link_tracks[bi_idx].rotations[fi];
+            let fwd = rot.rotate_vec3(Vec3::X).normalize_or_zero();
+            let to_t = (target_world - pos).normalize_or_zero();
+            if to_t.length_sq() < 1e-6 || fwd.length_sq() < 1e-6 {
+                continue;
+            }
+            let mut full_dq = Quat::from_rotation_arc(fwd, to_t).normalize();
+            if full_dq.w < 0.0 {
+                full_dq = Quat::from_xyzw(-full_dq.x, -full_dq.y, -full_dq.z, -full_dq.w);
+            }
+            let v = Vec3::new(full_dq.x, full_dq.y, full_dq.z);
+            let s = v.length();
+            let (axis, mut ang) = if s > 1e-8 {
+                (v / s, 2.0 * s.atan2(full_dq.w))
+            } else {
+                (Vec3::Z, 0.0)
+            };
+            ang = (ang * w * share).clamp(-1.05, 1.05);
+            let dq = Quat::from_axis_angle(axis, ang).normalize();
+            clip.link_tracks[bi_idx].rotations[fi] = dq.mul(rot).normalize();
+            for &cid in &desc {
+                if let Some(ci) = clip.link_tracks.iter().position(|t| t.link_id == cid) {
+                    let dp = clip.link_tracks[ci].positions[fi] - pos;
+                    clip.link_tracks[ci].positions[fi] = pos + dq.rotate_vec3(dp);
+                    clip.link_tracks[ci].rotations[fi] =
+                        dq.mul(clip.link_tracks[ci].rotations[fi]).normalize();
+                }
+            }
+        }
+    }
+}
+
+/// Lock the off-hand 2-bone arm (`upper_arm_L`/`forearm_L` or `_R`) onto an equipped 3D weapon's
+/// `offhand_grip_local` via analytic 2-bone IK on every frame of `clip`.
+pub fn apply_two_hand_grip_3d(
+    rig: &RigGraph,
+    clip: &mut Clip,
+    prop_name: Option<&str>,
+    offhand_arm: &str,
+) {
+    let prop = match prop_name {
+        Some(nm) => rig.equipped_props.iter().find(|p| p.name == nm),
+        None => rig.equipped_props.iter().find(|p| p.offhand_grip_local.is_some()),
+    };
+    let Some(prop) = prop else { return };
+    let Some(grip_local) = prop.offhand_grip_local else { return };
+
+    let is_right = offhand_arm.eq_ignore_ascii_case("right") || offhand_arm.eq_ignore_ascii_case("r");
+    let Some(ua_id) = rig.link_id(if is_right { "upper_arm_R" } else { "upper_arm_L" }) else {
+        return;
+    };
+    let Some(fa_id) = rig.link_id(if is_right { "forearm_R" } else { "forearm_L" }) else {
+        return;
+    };
+    let Some(ua_ti) = clip.link_tracks.iter().position(|t| t.link_id == ua_id) else { return };
+    let Some(fa_ti) = clip.link_tracks.iter().position(|t| t.link_id == fa_id) else { return };
+    let Some(wp_ti) = clip.link_tracks.iter().position(|t| t.link_id == prop.parent) else { return };
+
+    let l1 = (rig.links[fa_id.0].rest_world.pos - rig.links[ua_id.0].rest_world.pos)
+        .length()
+        .max(0.18);
+    let fa_tail_local = rig.links[fa_id.0]
+        .bone_tail_local
+        .unwrap_or(Vec3::new(0.0, 0.0, 0.26));
+    let l2 = fa_tail_local.length().max(0.18);
+    let ua_axis_rest = rig.links[ua_id.0]
+        .rest_world
+        .rot
+        .conjugate()
+        .rotate_vec3((rig.links[fa_id.0].rest_world.pos - rig.links[ua_id.0].rest_world.pos).normalize_or_zero());
+    let ua_axis = if ua_axis_rest.length_sq() > 0.25 { ua_axis_rest } else { Vec3::Z };
+    let fa_axis = fa_tail_local.normalize_or_zero();
+    let fa_axis = if fa_axis.length_sq() > 0.25 { fa_axis } else { Vec3::Z };
+
+    let prop_local_tf = Transform::from_pos_rot(prop.local_offset, prop.local_rot);
+    let n = clip.num_frames();
+    for fi in 0..n {
+        let wp_tf = Transform::from_pos_rot(
+            clip.link_tracks[wp_ti].positions[fi],
+            clip.link_tracks[wp_ti].rotations[fi],
+        );
+        let target = wp_tf.compose(&prop_local_tf).transform_point(grip_local);
+        let shoulder = clip.link_tracks[ua_ti].positions[fi];
+        let to_t = target - shoulder;
+        let dist = to_t.length().clamp((l1 - l2).abs() + 1e-3, (l1 + l2) * 0.995);
+        let dir = to_t.normalize_or_zero();
+        if dir.length_sq() < 1e-6 {
+            continue;
+        }
+        // Law of cosines for elbow bend; pole points outward & slightly down/back
+        let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
+        let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+        let pole_hint = Vec3::new(-0.35, if is_right { -1.0 } else { 1.0 }, -0.45);
+        let pole = (pole_hint - dir * pole_hint.dot(dir)).normalize_or_zero();
+        let pole = if pole.length_sq() > 1e-4 { pole } else { dir.any_orthogonal() };
+        let elbow = shoulder + dir * (l1 * cos_a) + pole * (l1 * sin_a);
+
+        let u_dir = (elbow - shoulder).normalize_or_zero();
+        let f_dir = (target - elbow).normalize_or_zero();
+        clip.link_tracks[ua_ti].rotations[fi] = Quat::from_rotation_arc(ua_axis, u_dir).normalize();
+        clip.link_tracks[fa_ti].positions[fi] = elbow;
+        clip.link_tracks[fa_ti].rotations[fi] = Quat::from_rotation_arc(fa_axis, f_dir).normalize();
     }
 }

@@ -185,6 +185,19 @@ pub fn render_contact_sheet_png(
                 fb.draw_mesh(mesh, &poses[li], &cam, (li + 1) as u16, tint_red);
             }
         }
+        // Rasterize equipped weapons & props mounted on sockets
+        for (pi, prop) in rig.equipped_props.iter().enumerate() {
+            if let Some(p_tf) = poses.get(prop.parent.0) {
+                let w_tf = p_tf.compose(&Transform::from_pos_rot(prop.local_offset, prop.local_rot));
+                fb.draw_mesh(
+                    &prop.mesh,
+                    &w_tf,
+                    &cam,
+                    (rig.links.len() + rig.skinned_meshes.len() + rig.cloths.len() + 64 + pi) as u16,
+                    false,
+                );
+            }
+        }
         // Rasterize deformed organic skinned meshes (CoR / DQS / LBS)
         for (si, sm) in rig.skinned_meshes.iter().enumerate() {
             let deformed_pos = deform_skinned_mesh(sm, &poses);

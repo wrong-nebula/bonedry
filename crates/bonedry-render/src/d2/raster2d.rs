@@ -315,6 +315,7 @@ pub fn render_rig_frame_2d(
         Link(LinkId),
         Skinned(usize),
         Cloth(usize),
+        Equipped(usize),
     }
     let mut items: Vec<(i32, usize, DrawItem)> = Vec::new();
     for (ord_idx, &lid) in draw_order.iter().enumerate() {
@@ -328,6 +329,13 @@ pub fn render_rig_frame_2d(
             cl.z_order,
             draw_order.len() + rig.skinned_meshes.len() + ci,
             DrawItem::Cloth(ci),
+        ));
+    }
+    for (pi, ep) in rig.equipped_props.iter().enumerate() {
+        items.push((
+            ep.z_order,
+            draw_order.len() + rig.skinned_meshes.len() + rig.cloths.len() + pi,
+            DrawItem::Equipped(pi),
         ));
     }
     items.sort_by_key(|&(z, ord, _)| (z, ord));
@@ -468,6 +476,36 @@ pub fn render_rig_frame_2d(
                     for k in 0..n_o {
                         let a = screen_pts[cloth.outline_indices[k]];
                         let b = screen_pts[cloth.outline_indices[(k + 1) % n_o]];
+                        canvas.draw_segment(a, b, sr, scol);
+                    }
+                }
+            }
+            DrawItem::Equipped(pi) => {
+                let prop = &rig.equipped_props[pi];
+                let p_tf = poses.get(prop.parent.0).copied().unwrap_or(Transform2D::IDENTITY);
+                let tf = p_tf.compose(&Transform2D::from_pos_angle(prop.local_offset, prop.local_angle));
+                let fill = color_f32_to_u8(prop.mesh.style.fill);
+                let screen_pts: Vec<(f64, f64)> = prop
+                    .mesh
+                    .positions
+                    .iter()
+                    .map(|&p| cam.project(tf.transform_point(p)))
+                    .collect();
+                for &[i0, i1, i2] in &prop.mesh.indices {
+                    canvas.fill_triangle(
+                        screen_pts[i0 as usize],
+                        screen_pts[i1 as usize],
+                        screen_pts[i2 as usize],
+                        fill,
+                    );
+                }
+                if let Some((stroke_rgba, stroke_w)) = prop.mesh.style.stroke {
+                    let scol = color_f32_to_u8(stroke_rgba);
+                    let sr = (stroke_w * cam.scale_px_per_m * 0.5).clamp(0.6 * ss, 3.0 * ss);
+                    let n_o = prop.mesh.outline.len();
+                    for k in 0..n_o {
+                        let a = cam.project(tf.transform_point(prop.mesh.outline[k]));
+                        let b = cam.project(tf.transform_point(prop.mesh.outline[(k + 1) % n_o]));
                         canvas.draw_segment(a, b, sr, scol);
                     }
                 }

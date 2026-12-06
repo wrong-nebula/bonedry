@@ -1,5 +1,8 @@
 use crate::coords::{gltf_to_z_up_quat, gltf_to_z_up_vec3};
-use bonedry_core::{MaterialPbr, Mat3, Quat, Transform, TriMesh, Vec3};
+use bonedry_core::{
+    Clip, JointKind, Link, LinkId, LinkTrack, MassProperties, MaterialPbr, Mat3, Quat, RigGraph,
+    SkinBinding, Transform, TriMesh, Vec3,
+};
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -483,4 +486,296 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
     }
 
     Ok(visual_parts)
+}
+
+fn read_f32_scalars(json: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<f64>, String> {
+    let (slice, count, comp, stride) = accessor_slice(json, bin, acc_idx)?;
+    if comp != 5126 {
+        return Err(format!("expected f32 accessor {acc_idx}"));
+    }
+    let step = if stride > 0 { stride } else { 4 };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push(read_f32_le(slice, i * step)? as f64);
+    }
+    Ok(out)
+}
+
+fn read_vec3_f32(json: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<Vec3>, String> {
+    let (slice, count, comp, stride) = accessor_slice(json, bin, acc_idx)?;
+    if comp != 5126 {
+        return Err(format!("expected f32 VEC3 accessor {acc_idx}"));
+    }
+    let step = if stride > 0 { stride } else { 12 };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = i * step;
+        out.push(Vec3::new(
+            read_f32_le(slice, off)? as f64,
+            read_f32_le(slice, off + 4)? as f64,
+            read_f32_le(slice, off + 8)? as f64,
+        ));
+    }
+    Ok(out)
+}
+
+fn read_quat_f32(json: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<Quat>, String> {
+    let (slice, count, comp, stride) = accessor_slice(json, bin, acc_idx)?;
+    if comp != 5126 {
+        return Err(format!("expected f32 VEC4 accessor {acc_idx}"));
+    }
+    let step = if stride > 0 { stride } else { 16 };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = i * step;
+        out.push(
+            Quat::from_xyzw(
+                read_f32_le(slice, off)? as f64,
+                read_f32_le(slice, off + 4)? as f64,
+                read_f32_le(slice, off + 8)? as f64,
+                read_f32_le(slice, off + 12)? as f64,
+            )
+            .normalize(),
+        );
+    }
+    Ok(out)
+}
+
+fn sample_vec3(times: &[f64], vals: &[Vec3], t: f64) -> Vec3 {
+    if times.is_empty() || vals.is_empty() {
+        return Vec3::ZERO;
+    }
+    if t <= times[0] || times.len() == 1 {
+        return vals[0];
+    }
+    let last = times.len().min(vals.len()) - 1;
+    if t >= times[last] {
+        return vals[last];
+    }
+    let i = times.partition_point(|&tk| tk <= t).saturating_sub(1).min(last - 1);
+    let dt = (times[i + 1] - times[i]).max(1e-9);
+    let a = ((t - times[i]) / dt).clamp(0.0, 1.0);
+    vals[i] * (1.0 - a) + vals[i + 1] * a
+}
+
+fn sample_quat(times: &[f64], vals: &[Quat], t: f64) -> Quat {
+    if times.is_empty() || vals.is_empty() {
+        return Quat::IDENTITY;
+    }
+    if t <= times[0] || times.len() == 1 {
+        return vals[0];
+    }
+    let last = times.len().min(vals.len()) - 1;
+    if t >= times[last] {
+        return vals[last];
+    }
+    let i = times.partition_point(|&tk| tk <= t).saturating_sub(1).min(last - 1);
+    let dt = (times[i + 1] - times[i]).max(1e-9);
+    let a = ((t - times[i]) / dt).clamp(0.0, 1.0);
+    vals[i].slerp(vals[i + 1], a)
+}
+
+/// Import an animated glTF 2.0 `.glb` (Mixamo, Blender, UE5, or BoneDry) into a canonical Z-up
+/// `(RigGraph, Vec<Clip>)` suitable for inspection or `retarget(...)`.
+pub fn import_glb_animated_bytes(bytes: &[u8]) -> Result<(RigGraph, Vec<Clip>), String> {
+    if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+        return Err("invalid GLB header".into());
+    }
+    let json_len = read_u32_le(bytes, 12)? as usize;
+    let json_end = 20 + json_len;
+    let json: Value = serde_json::from_slice(bytes.get(20..json_end).ok_or("truncated GLB JSON")?)
+        .map_err(|e| format!("invalid GLB JSON: {e}"))?;
+    let bin: &[u8] = if json_end + 8 <= bytes.len() {
+        let bin_len = read_u32_le(bytes, json_end)? as usize;
+        bytes
+            .get(json_end + 8..json_end + 8 + bin_len)
+            .ok_or("truncated GLB BIN")?
+    } else {
+        &[]
+    };
+
+    let nodes = json["nodes"]
+        .as_array()
+        .ok_or("GLB missing nodes array")?;
+    let n = nodes.len();
+    let mut parent_of: Vec<Option<usize>> = vec![None; n];
+    let mut rest_local_y: Vec<Transform> = Vec::with_capacity(n);
+    for (ni, nd) in nodes.iter().enumerate() {
+        rest_local_y.push(parse_node_local_tf(nd));
+        if let Some(ch) = nd.get("children").and_then(|v| v.as_array()) {
+            for c in ch {
+                if let Some(ci) = c.as_u64().map(|v| v as usize) {
+                    if ci < n {
+                        parent_of[ci] = Some(ni);
+                    }
+                }
+            }
+        }
+    }
+
+    let eval_world_y = |locals: &[Transform]| -> Vec<Transform> {
+        let mut world = vec![Transform::IDENTITY; n];
+        let mut done = vec![false; n];
+        fn visit(
+            i: usize,
+            parent_of: &[Option<usize>],
+            locals: &[Transform],
+            world: &mut [Transform],
+            done: &mut [bool],
+        ) {
+            if done[i] {
+                return;
+            }
+            world[i] = if let Some(p) = parent_of[i] {
+                visit(p, parent_of, locals, world, done);
+                world[p].compose(&locals[i])
+            } else {
+                locals[i]
+            };
+            done[i] = true;
+        }
+        for i in 0..n {
+            visit(i, &parent_of, locals, &mut world, &mut done);
+        }
+        world
+    };
+
+    let rest_world_y = eval_world_y(&rest_local_y);
+    let to_zup_tf = |tf: Transform| Transform {
+        pos: gltf_to_z_up_vec3(tf.pos),
+        rot: gltf_to_z_up_quat(tf.rot).normalize(),
+        scale: Vec3::new(tf.scale.x, tf.scale.z, tf.scale.y),
+    };
+
+    let mut rig = RigGraph::new("imported_glb_rig");
+    for (ni, nd) in nodes.iter().enumerate() {
+        let name = nd["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("node_{ni}"));
+        let id = LinkId(ni);
+        rig.links.push(Link {
+            id,
+            name,
+            mesh: None,
+            collision_hulls: Vec::new(),
+            lod_meshes: Vec::new(),
+            rest_world: to_zup_tf(rest_world_y[ni]),
+            bone_tail_local: None,
+            inertial: MassProperties::default(),
+            is_static: false,
+            tags: Vec::new(),
+            skin: SkinBinding::Rigid { link_id: id },
+        });
+    }
+    for (ni, p_opt) in parent_of.iter().enumerate() {
+        if let Some(pi) = *p_opt {
+            rig.add_joint_world(
+                format!("j_{ni}"),
+                LinkId(pi),
+                LinkId(ni),
+                JointKind::Ball {
+                    swing_limit: None,
+                    twist_limit: None,
+                },
+                rig.links[ni].rest_world.pos,
+                Vec3::Z,
+                0.0,
+            );
+        }
+    }
+
+    let mut clips = Vec::new();
+    if let Some(anims) = json.get("animations").and_then(|v| v.as_array()) {
+        for (ai, anim) in anims.iter().enumerate() {
+            let cname = anim["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("clip_{ai}"));
+            let samplers = anim["samplers"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let channels = anim["channels"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+
+            enum ChanData {
+                Trans(Vec<f64>, Vec<Vec3>),
+                Rot(Vec<f64>, Vec<Quat>),
+                Scale(Vec<f64>, Vec<Vec3>),
+            }
+            let mut parsed: Vec<(usize, ChanData)> = Vec::new();
+            let mut max_t = 0.0_f64;
+            for ch in channels {
+                let Some(target_node) = ch["target"]["node"].as_u64().map(|v| v as usize) else {
+                    continue;
+                };
+                if target_node >= n {
+                    continue;
+                }
+                let Some(path) = ch["target"]["path"].as_str() else { continue };
+                let Some(si) = ch["sampler"].as_u64().map(|v| v as usize) else { continue };
+                let Some(smp) = samplers.get(si) else { continue };
+                let Some(in_acc) = smp["input"].as_u64().map(|v| v as usize) else { continue };
+                let Some(out_acc) = smp["output"].as_u64().map(|v| v as usize) else { continue };
+                let Ok(ts) = read_f32_scalars(&json, bin, in_acc) else { continue };
+                if let Some(&last) = ts.last() {
+                    max_t = max_t.max(last);
+                }
+                match path {
+                    "translation" => {
+                        if let Ok(vs) = read_vec3_f32(&json, bin, out_acc) {
+                            parsed.push((target_node, ChanData::Trans(ts, vs)));
+                        }
+                    }
+                    "rotation" => {
+                        if let Ok(qs) = read_quat_f32(&json, bin, out_acc) {
+                            parsed.push((target_node, ChanData::Rot(ts, qs)));
+                        }
+                    }
+                    "scale" => {
+                        if let Ok(vs) = read_vec3_f32(&json, bin, out_acc) {
+                            parsed.push((target_node, ChanData::Scale(ts, vs)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if parsed.is_empty() {
+                continue;
+            }
+            let dur = max_t.max(1.0 / 30.0);
+            let mut clip = Clip::new(cname, dur, 30.0, false);
+            let nf = clip.num_frames();
+            let mut tracks: Vec<LinkTrack> = rig
+                .links
+                .iter()
+                .map(|l| LinkTrack {
+                    link_id: l.id,
+                    link_name: l.name.clone(),
+                    positions: Vec::with_capacity(nf),
+                    rotations: Vec::with_capacity(nf),
+                    scales: Vec::with_capacity(nf),
+                })
+                .collect();
+            for &t in &clip.times {
+                let mut locs = rest_local_y.clone();
+                for (ni, data) in &parsed {
+                    match data {
+                        ChanData::Trans(ts, vs) => locs[*ni].pos = sample_vec3(ts, vs, t),
+                        ChanData::Rot(ts, qs) => locs[*ni].rot = sample_quat(ts, qs, t),
+                        ChanData::Scale(ts, vs) => locs[*ni].scale = sample_vec3(ts, vs, t),
+                    }
+                }
+                let world_y = eval_world_y(&locs);
+                for (tr, wy) in tracks.iter_mut().zip(world_y.iter()) {
+                    let wz = to_zup_tf(*wy);
+                    tr.positions.push(wz.pos);
+                    tr.rotations.push(wz.rot);
+                    tr.scales.push(wz.scale);
+                }
+            }
+            clip.link_tracks = tracks;
+            clips.push(clip);
+        }
+    }
+    Ok((rig, clips))
 }
