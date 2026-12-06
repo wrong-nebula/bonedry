@@ -43,6 +43,12 @@ pub struct PolicyMetadata {
     pub total_steps: u64,
     pub sps: f64,
     pub eval_survival_rate: f64,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub end_effector: String,
+    #[serde(default)]
+    pub joint_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

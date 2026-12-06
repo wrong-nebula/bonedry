@@ -10,6 +10,12 @@ BoneDry replaces the ~1–2 GB **Blender + Rigify + Maya + PyBullet + custom URD
 
 ---
 
+## Cross-engine goal planner
+
+Start with a procedural rig or an existing model and request a clip or animation preview. Other goals can consume the result, or run independently in the same request. The goal planner works backward from the requested outputs, selects producers and reuses shared prerequisites. Rigid assembly is one available recipe. [Goal planner guide](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md)
+
+Available engines include [Forma](https://github.com/wrong-nebula/forma) for geometry and CAD export, [Hullyeah](https://github.com/wrong-nebula/hullyeah) for mesh conditioning and collision hulls, BoneDry for rigging and animation, [Jolteon](https://github.com/wrong-nebula/jolteon) for lighting and rendering, and [RootCause](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md#rootcause-environments) for optional world generation.
+
 ## Benchmarks & Blind Multi-Model LLM Ablation (`macOS arm64`)
 
 Every metric below is reproduced end-to-end and verified by an independent external Python oracle ([`bench/oracle.py`](bench/oracle.py), zero BoneDry code) against **Blender 5.3.0 (`bpy`)** and **Python (`trimesh + scipy`)** — full methodology, per-trial JSON logs, and reproduction scripts in **[`bench/README.md`](bench/README.md)**.
@@ -70,20 +76,30 @@ Models had **zero pretraining exposure** to `BoneDry-Pipe` (given only `bonedry 
 </p>
 
 - **Zero-GPU 8-Frame Contact-Sheet & 12-Frame RL Telemetry Renderer:** Software Z-buffered 2×2-SSAA isometric renderer (`bonedry-render`) with depth silhouettes, skeletal bone overlays, green stance-foot indicators, bright red swept-collision highlights, and a **12-keyframe + 4-trajectory RL balance telemetry sheet** (`.telemetry.png`).
-- **PufferLib Native Rust C-ABI RL Bridge (`addons/bonedry-puffer`) & Pure-Rust MLP Policy Rollouts:**
-  - Export any rig to a PufferLib-compatible vectorized environment (`--out walker.puffer.py --out walker.mjcf`) backed by our **`328 KB` `libbonedry_puffer` C-ABI** stepping at **3.90M raw env steps/sec** (**83.4k end-to-end PPO SPS** on Apple Silicon CPU).
-  - Train compact `61 KB` `.bdpol.json` MLP policies (`0.0% → 89.1%` push-recovery survival over 6.2M steps in ~74s via [`rl/train_puffer_balance.py`](rl/train_puffer_balance.py)), then execute them **natively inside BoneDry CLI & WASM** via `policy_rollout(...)` with zero Python/PyTorch runtime — exporting physically recovered animations straight to `.glb`, `.usda`, `.ue.glb`, `.godot.glb`, `.unity.glb`, and `.telemetry.png`.
+- **PufferLib Native Rust C-ABI RL Bridge (`addons/bonedry-puffer`) & Pure-Rust MLP Policy Rollouts + Bollo `policy_blend`:**
+  - **Specialized Bipedal Push-Recovery (`bonedry_puffer_vec_*`):** Steps 128 parallel 3D foot-scrambling envs at **3.90M raw env steps/sec** (**83.4k PPO SPS** on CPU); trained `61 KB` `.bdpol.json` policy (`0.0% → 89.1%` survival via [`rl/train_puffer_balance.py`](rl/train_puffer_balance.py)).
+  - **Generic Arbitrary-Rig C-ABI (`bonedry_puffer_rig_*`):** Compiles **any** BoneDry or Forma-imported articulated rig (`RigRlSpec` JSON embedded inside `.puffer.py`, auto-extracting DOFs, joint limits, end-effector tip, and `UCX_*`/mesh obstacle spheres) into a vectorized pure-Rust RL env at **1.0–1.2M raw steps/sec**. Includes a trained `51 KB` PPO policy for a Forma-authored 4-DOF robot arm with obstacle avoidance (`0.0% → 81.2%` reach success, `53.1 cm → 4.8 cm` mean error via [`rl/train_puffer_rig.py`](rl/train_puffer_rig.py)).
+  - **Procedural ↔ RL Blending (`policy_blend`):** Extracts exact outgoing joint state `(q, dq)` from any procedural clip (`actuate`, `walk_cycle`, etc.) and splices into a live `.bdpol.json` RL policy (and optional smooth `return_home=true`) via **Bollo non-overshooting quintic inertialization** with zero pose pop and `--strict` swept-CCD verification.
 
 <p align="center">
   <img src="assets/puffer_balance.telemetry.png" alt="BoneDry + PufferLib Foot-Scrambling Push-Recovery Balance: 12 Key Frames + 4 Top-Down CoM & Footprint Trajectories rendered in pure Rust" width="100%" />
 </p>
 
+<p align="center">
+  <img src="assets/forma_arm_rl.telemetry.png" alt="Forma 4-DOF Robot Arm Generic RL Policy Blend: Procedural Warm-up -> Bollo Quintic Blend -> Collision-Free PPO Reach rendered in pure Rust" width="100%" />
+</p>
+
 ```bash
-# Train a 61 KB PPO balance policy at 3.90M C-ABI env steps/sec, then roll out & render natively in Rust:
+# Train a 51 KB generic-rig PPO policy on a Forma-authored 4-DOF arm, then blend & render natively:
 cargo build --release -p bonedry-cli -p bonedry-puffer
-python3 rl/train_puffer_balance.py
-./target/release/bonedry eval --out balance.telemetry.png --out balance.glb examples/puffer_balance.bd
+./target/release/bonedry eval --out examples/forma_planner/arm.puffer.py examples/forma_planner/arm_rl.bd
+python3 rl/train_puffer_rig.py --env-py examples/forma_planner/arm.puffer.py --out examples/policies/forma_arm_reach_ppo.bdpol.json
+./target/release/bonedry eval --strict --out arm.telemetry.png --out arm_rl.glb examples/forma_planner/arm_rl.bd
 ```
+
+- **Forma Goal Planner (`achieve`) & Installable Agent Skill:**
+  - First-class `bonedry mcp` stdio JSON-RPC 2.0 compatibility with Forma's cross-engine [Goal Planner](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md) (`initialize`, `ping`, `tools/list`, `tx`, `eval(strict=true, out=[...])`, and Forma-style `export(path=...)`), preserving flat uniquely named rigid link tracks and `UCX_*` hulls for HullYeah / Jolteon / `rigid-stack`.
+  - Includes a ready-to-run Goal Planner request ([`examples/forma_planner/goal_planner_request.json`](examples/forma_planner/goal_planner_request.json)) and an installable agent skill ([`SKILL.md`](SKILL.md)).
 
 - **Modular Core + 6 Engine/Simulation/RL Addons:** Canonical Z-up MJCF-superset IR exports cleanly to glTF 2.0 (`.glb` with `skins` & `UCX_*`), **MuJoCo (`.mjcf`)**, **ROS 2 (`.urdf` + explicit `*.export_loss_report.json`)**, **PufferLib (`.puffer.py` + C-ABI `cdylib`)**, **OpenUSD (`.usda` `UsdPhysics` + `mjcPhysics` + `UsdSkel`)**, **Unreal Engine 5 (`.ue.glb` / `.ue.usda` cm + retarget map)**, **Godot 4 (`.godot.glb` + `.bonemap.tres`)**, and **Unity (`.unity.glb` + `.unity_avatar.json`)**.
 

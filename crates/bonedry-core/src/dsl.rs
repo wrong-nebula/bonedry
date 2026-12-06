@@ -44,7 +44,10 @@ Motion & Lint (pipe from `rig` into `animate(...)`):
   ik_track("link", tip=(x,y,z), path=[(x,y,z), ...], solver="sdls"|"2bone"|"fabrik", posture_weight=0.05)
         // tip=(x,y,z) is LINK-LOCAL offset from link center; path points are WORLD coordinates
   walk_cycle(stride=0.9, speed=1.2, step_height=0.11, lean=0.10, bounce=0.035)
-  policy_rollout("policy.bdpol.json", seed=42, shove_scale=0.65, label="4 Hits")
+  policy_rollout("policy.bdpol.json", seed=42, end_effector="wrist_tool", targets=[(x,y,z),...], shove_scale=0.65, label="RL")
+        // Auto-dispatches specialized humanoid balance OR generic arbitrary-rig RL rollout
+  policy_blend("policy.bdpol.json", duration=3.0, blend=0.25, at=0.8, return_home=false, seed=42)
+        // Splices upstream procedural clip -> RL policy via Bollo non-overshooting quintic inertializer
   wind_sway(dir=(1,0,0), speed=6.0, gust_hz=1.0, stiffness=1.0)
   secondary_chain(bones=["tail_1","tail_2"], halflife=0.08)
   transition(clip_a, clip_b, mode="inertial_quintic", duration=0.25)

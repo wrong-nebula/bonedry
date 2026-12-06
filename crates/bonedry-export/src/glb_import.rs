@@ -469,5 +469,18 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
         }
     }
 
+    // Deterministically deduplicate duplicate node names (e.g. from Forma `inst(...)` arrays)
+    // while leaving unique part names untouched for strict rigid-stack contract parity.
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for part in &mut visual_parts {
+        let count = seen.entry(part.name.clone()).or_insert(0);
+        if *count > 0 {
+            let new_name = format!("{}_{}", part.name, *count);
+            part.name = new_name.clone();
+            part.mesh.name = new_name;
+        }
+        *count += 1;
+    }
+
     Ok(visual_parts)
 }

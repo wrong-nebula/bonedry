@@ -5,19 +5,20 @@ use bonedry_bind::{
 use bonedry_core::dsl::{parse_program, Arg, CallExpr, PipeExpr, Stmt, Value};
 use bonedry_core::{
     Axis, Clip, DeformMode, EqualityConstraint, ExportArtifact, ExportContext, JointKind, Link,
-    LinkId, LintReport, PistonSpec, Quat, RigGraph, SkinBinding, TendonSpec, Transform, TriMesh,
-    TxStore, Vec3,
+    LinkId, LinkTrack, LintReport, PistonSpec, Quat, RigGraph, SkinBinding, TendonSpec, Transform,
+    TriMesh, TxStore, Vec3,
 };
 use bonedry_export::{import_glb_bytes, AddonRegistry};
 use bonedry_lint::{lint_rig_and_clip, LintConfig};
 use bonedry_motion::{
-    apply_secondary_chain, build_humanoid_balance_rig, generate_actuate, generate_explode,
-    generate_ik_track, generate_turntable, generate_walk_cycle, generate_wind_sway,
-    rollout_balance_policy, smooth_clip_spring, transition_inertial_quintic, ActuateTarget,
-    BalanceEpisodeTelemetry, EaseMode, ExplodeAxis, IkTrackSpec, PolicyMlp, ShoveEvent,
-    StrideWheelConfig, WindSwayConfig,
+    apply_secondary_chain, build_humanoid_balance_rig, extract_joint_state_from_clip,
+    generate_actuate, generate_explode, generate_ik_track, generate_turntable, generate_walk_cycle,
+    generate_wind_sway, rollout_balance_policy, rollout_rig_policy, smooth_clip_spring,
+    transition_inertial_quintic, ActuateTarget, BalanceEpisodeTelemetry, EaseMode, ExplodeAxis,
+    IkTrackSpec, PolicyMlp, RigEpisodeTelemetry, RigRlSpec, RigRolloutConfig, ShoveEvent,
+    StrideWheelConfig, WindSwayConfig, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
 };
-use bonedry_render::render_balance_telemetry_sheet_png;
+use bonedry_render::{render_balance_telemetry_sheet_png, render_rig_telemetry_sheet_png};
 use bonedry_solve::{SdlsConfig, XpbdConfig};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -79,11 +80,17 @@ pub struct EvalOutput {
     pub lint: Option<LintReport>,
 }
 
+#[derive(Debug, Clone)]
+pub enum LastTelemetry {
+    Balance(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>),
+    Rig(RigEpisodeTelemetry, Vec<RigEpisodeTelemetry>),
+}
+
 pub struct BoneDryEngine {
     pub store: TxStore,
     pub registry: AddonRegistry,
     pub last_lint: Option<LintReport>,
-    pub last_balance_telemetry: Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
+    pub last_telemetry: Option<LastTelemetry>,
     /// Virtual mounted input files (e.g. `forma` `.glb` bytes mounted by WASM host or tests).
     pub virtual_inputs: BTreeMap<String, Vec<u8>>,
     /// When true (WASM mode), exports are captured in `captured_outputs` instead of calling `std::fs::write`.
@@ -129,7 +136,7 @@ impl BoneDryEngine {
             store: TxStore::new(),
             registry,
             last_lint: None,
-            last_balance_telemetry: None,
+            last_telemetry: None,
             virtual_inputs: BTreeMap::new(),
             memory_only: cfg!(target_arch = "wasm32"),
             captured_outputs: Vec::new(),
@@ -228,7 +235,7 @@ impl BoneDryEngine {
         let mut pending_artifacts: Vec<ExportArtifact> = Vec::new();
         let mut lint_cfg = LintConfig::default();
         let mut units_scale = self.store.current.units_scale;
-        let mut balance_tel: Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)> = None;
+        let mut last_tel: Option<LastTelemetry> = None;
 
         for stmt in &prog.stmts {
             match stmt {
@@ -239,7 +246,7 @@ impl BoneDryEngine {
                         &mut units_scale,
                         &mut lint_cfg,
                         &mut pending_artifacts,
-                        &mut balance_tel,
+                        &mut last_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
@@ -253,7 +260,7 @@ impl BoneDryEngine {
                         &mut units_scale,
                         &mut lint_cfg,
                         &mut pending_artifacts,
-                        &mut balance_tel,
+                        &mut last_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
@@ -261,8 +268,8 @@ impl BoneDryEngine {
                 }
             }
         }
-        if balance_tel.is_some() {
-            self.last_balance_telemetry = balance_tel;
+        if last_tel.is_some() {
+            self.last_telemetry = last_tel;
         }
 
         for art in pending_artifacts {
@@ -362,10 +369,15 @@ impl BoneDryEngine {
                 _ => p.clone(),
             };
             if full.to_string_lossy().ends_with(".telemetry.png") {
-                if let (Some(c), Some((primary_tel, scenarios))) =
-                    (clip.as_deref(), self.last_balance_telemetry.as_ref())
-                {
-                    let bytes = render_balance_telemetry_sheet_png(&rig, c, primary_tel, scenarios);
+                if let (Some(c), Some(tel)) = (clip.as_deref(), self.last_telemetry.as_ref()) {
+                    let bytes = match tel {
+                        LastTelemetry::Balance(primary_tel, scenarios) => {
+                            render_balance_telemetry_sheet_png(&rig, c, primary_tel, scenarios)
+                        }
+                        LastTelemetry::Rig(primary_tel, scenarios) => {
+                            render_rig_telemetry_sheet_png(&rig, c, primary_tel, scenarios)
+                        }
+                    };
                     all_arts.push(ExportArtifact {
                         path: full,
                         bytes,
@@ -536,7 +548,7 @@ impl BoneDryEngine {
         units_scale: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
-        balance_tel: &mut Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
+        last_tel: &mut Option<LastTelemetry>,
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
         let mut cur = RuntimeVal::Unit;
@@ -555,7 +567,7 @@ impl BoneDryEngine {
                 units_scale,
                 lint_cfg,
                 pending_artifacts,
-                balance_tel,
+                last_tel,
                 base_dir,
             )?;
         }
@@ -571,7 +583,7 @@ impl BoneDryEngine {
         units_scale: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
-        balance_tel: &mut Option<(BalanceEpisodeTelemetry, Vec<BalanceEpisodeTelemetry>)>,
+        last_tel: &mut Option<LastTelemetry>,
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
         let sc = *units_scale;
@@ -1510,7 +1522,15 @@ impl BoneDryEngine {
                 })
             }
             "policy_rollout" => {
-                let RuntimeVal::ClipBuilder { rig, name, fps, lint_cfg: lc, .. } = input else {
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration: req_dur,
+                    fps,
+                    lint_cfg: lc,
+                    ..
+                } = input
+                else {
                     return Err("policy_rollout() must follow animate()".into());
                 };
                 let pol_path = get_pos_or_kw(&call.args, 0, "policy")
@@ -1525,63 +1545,276 @@ impl BoneDryEngine {
                     .map(|v| v.as_f64())
                     .transpose()?
                     .unwrap_or(42.0) as u64;
-                let shove_scale = get_kw(&call.args, "shove_scale")
+                let is_balance_policy = policy.obs_dim == BALANCE_OBS_DIM
+                    && policy.act_dim == BALANCE_ACT_DIM
+                    && rig.link_id("pelvis").is_some()
+                    && rig.link_id("foot_L").is_some();
+
+                if is_balance_policy {
+                    let shove_scale = get_kw(&call.args, "shove_scale")
+                        .map(|v| v.as_f64())
+                        .transpose()?
+                        .unwrap_or(0.65);
+                    let label = get_kw(&call.args, "label")
+                        .map(|v| v.as_str())
+                        .transpose()?
+                        .unwrap_or("4 Hits");
+
+                    let shoves_4 = vec![
+                        ShoveEvent { time_s: 1.10, dv_xy: [1.55 * shove_scale / 0.65, 0.35 * shove_scale / 0.65], strength: shove_scale },
+                        ShoveEvent { time_s: 3.10, dv_xy: [-1.45 * shove_scale / 0.65, 0.65 * shove_scale / 0.65], strength: shove_scale },
+                        ShoveEvent { time_s: 4.53, dv_xy: [1.30 * shove_scale / 0.65, -0.95 * shove_scale / 0.65], strength: shove_scale },
+                        ShoveEvent { time_s: 6.10, dv_xy: [-1.25 * shove_scale / 0.65, -0.85 * shove_scale / 0.65], strength: shove_scale },
+                    ];
+                    let (mut clip, primary_tel) =
+                        rollout_balance_policy(&rig, &policy, label, seed, shove_scale, Some(shoves_4));
+
+                    let shoves_5 = vec![
+                        ShoveEvent { time_s: 0.95, dv_xy: [1.35, 0.70], strength: 0.65 },
+                        ShoveEvent { time_s: 2.30, dv_xy: [0.85, 1.35], strength: 0.65 },
+                        ShoveEvent { time_s: 3.65, dv_xy: [-1.20, 0.95], strength: 0.65 },
+                        ShoveEvent { time_s: 5.00, dv_xy: [1.45, 0.40], strength: 0.65 },
+                        ShoveEvent { time_s: 6.35, dv_xy: [-0.90, 1.25], strength: 0.65 },
+                    ];
+                    let shoves_fall = vec![
+                        ShoveEvent { time_s: 1.00, dv_xy: [1.75, 0.40], strength: 0.80 },
+                        ShoveEvent { time_s: 2.45, dv_xy: [1.85, -0.60], strength: 0.85 },
+                        ShoveEvent { time_s: 3.90, dv_xy: [-2.10, 0.95], strength: 0.95 },
+                        ShoveEvent { time_s: 5.10, dv_xy: [2.75, 1.35], strength: 1.15 },
+                    ];
+                    let shoves_heavy = vec![
+                        ShoveEvent { time_s: 1.05, dv_xy: [2.20, 0.85], strength: 1.00 },
+                        ShoveEvent { time_s: 2.45, dv_xy: [-2.45, 1.10], strength: 1.05 },
+                        ShoveEvent { time_s: 3.75, dv_xy: [2.95, -1.35], strength: 1.20 },
+                    ];
+                    let (_, tel2) = rollout_balance_policy(&rig, &policy, "5 Hits", 123, 0.65, Some(shoves_5));
+                    let (_, tel3) = rollout_balance_policy(&rig, &policy, "4 Hits->Fall", 7, 0.85, Some(shoves_fall));
+                    let (_, tel4) = rollout_balance_policy(&rig, &policy, "3 Heavy Shoves", 1, 1.05, Some(shoves_heavy));
+                    *last_tel = Some(LastTelemetry::Balance(
+                        primary_tel.clone(),
+                        vec![primary_tel, tel2, tel3, tel4],
+                    ));
+
+                    let duration = clip.duration;
+                    clip.name = name.clone();
+                    Ok(RuntimeVal::ClipBuilder {
+                        rig,
+                        name,
+                        duration,
+                        fps,
+                        looped: false,
+                        actuates: Vec::new(),
+                        clip: Some(clip),
+                        lint_cfg: lc,
+                    })
+                } else {
+                    let end_effector = get_kw(&call.args, "end_effector")
+                        .map(|v| v.as_str().map(|s| s.to_string()))
+                        .transpose()?;
+                    let task = get_kw(&call.args, "task")
+                        .map(|v| v.as_str().map(|s| s.to_string()))
+                        .transpose()?;
+                    let label = get_kw(&call.args, "label")
+                        .map(|v| v.as_str())
+                        .transpose()?
+                        .unwrap_or("Rig RL")
+                        .to_string();
+                    let waypoints = parse_vec3_list(get_kw(&call.args, "targets"), sc)?;
+                    let cfg = RigRolloutConfig {
+                        label: label.clone(),
+                        seed,
+                        duration: req_dur.max(1.0),
+                        fps,
+                        end_effector: end_effector.clone(),
+                        task: task.clone(),
+                        waypoints,
+                        q_init: None,
+                        dq_init: None,
+                    };
+                    let (mut clip, primary_tel) = rollout_rig_policy(&rig, &policy, &cfg)?;
+                    let mut scenarios = vec![primary_tel.clone()];
+                    for (idx, off) in [(2usize, 101u64), (3, 202), (4, 303)] {
+                        let sc_cfg = RigRolloutConfig {
+                            label: format!("Run #{idx}"),
+                            seed: seed.wrapping_add(off),
+                            duration: req_dur.max(1.0),
+                            fps,
+                            end_effector: end_effector.clone(),
+                            task: task.clone(),
+                            waypoints: Vec::new(),
+                            q_init: None,
+                            dq_init: None,
+                        };
+                        if let Ok((_, t)) = rollout_rig_policy(&rig, &policy, &sc_cfg) {
+                            scenarios.push(t);
+                        }
+                    }
+                    *last_tel = Some(LastTelemetry::Rig(primary_tel, scenarios));
+                    let duration = clip.duration;
+                    clip.name = name.clone();
+                    Ok(RuntimeVal::ClipBuilder {
+                        rig,
+                        name,
+                        duration,
+                        fps,
+                        looped: false,
+                        actuates: Vec::new(),
+                        clip: Some(clip),
+                        lint_cfg: lc,
+                    })
+                }
+            }
+            "policy_blend" => {
+                // Smoothly splice an upstream procedural clip into a live `.bdpol.json` RL policy
+                // using Bollo non-overshooting quintic inertialization + warm-start state handoff.
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    fps,
+                    clip: Some(proc_clip),
+                    lint_cfg: lc,
+                    ..
+                } = finalized
+                else {
+                    return Err("policy_blend() must follow an animated/procedural clip".into());
+                };
+                let pol_path = get_pos_or_kw(&call.args, 0, "policy")
+                    .ok_or("policy_blend() requires policy=\"path.bdpol.json\"")?
+                    .as_str()?;
+                let raw = self.read_input_bytes(pol_path, base_dir)?;
+                let pol_str = std::str::from_utf8(&raw)
+                    .map_err(|e| format!("policy file is not valid UTF-8: {e}"))?;
+                let policy = PolicyMlp::from_json_str(pol_str)?;
+
+                let at_t = get_kw(&call.args, "at")
                     .map(|v| v.as_f64())
                     .transpose()?
-                    .unwrap_or(0.65);
+                    .unwrap_or(proc_clip.duration)
+                    .clamp(0.05, proc_clip.duration.max(0.05));
+                let blend_dur = get_kw(&call.args, "blend")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.25)
+                    .max(0.04);
+                let rl_dur = get_kw(&call.args, "duration")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(3.0)
+                    .max(0.5);
+                let seed = get_kw(&call.args, "seed")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(42.0) as u64;
+                let return_home = get_kw(&call.args, "return_home")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(false);
                 let label = get_kw(&call.args, "label")
                     .map(|v| v.as_str())
                     .transpose()?
-                    .unwrap_or("4 Hits");
+                    .unwrap_or("Proc->RL Blend")
+                    .to_string();
 
-                // Primary 4-hit shove schedule (deterministic)
-                let shoves_4 = vec![
-                    ShoveEvent { time_s: 1.10, dv_xy: [1.55 * shove_scale / 0.65, 0.35 * shove_scale / 0.65], strength: shove_scale },
-                    ShoveEvent { time_s: 3.10, dv_xy: [-1.45 * shove_scale / 0.65, 0.65 * shove_scale / 0.65], strength: shove_scale },
-                    ShoveEvent { time_s: 4.53, dv_xy: [1.30 * shove_scale / 0.65, -0.95 * shove_scale / 0.65], strength: shove_scale },
-                    ShoveEvent { time_s: 6.10, dv_xy: [-1.25 * shove_scale / 0.65, -0.85 * shove_scale / 0.65], strength: shove_scale },
-                ];
-                let (clip, primary_tel) =
-                    rollout_balance_policy(&rig, &policy, label, seed, shove_scale, Some(shoves_4));
+                let proc_head = slice_clip_head(&proc_clip, at_t, fps);
 
-                // 3 additional diagnostic scenarios for the bottom-row trajectory comparison strip
-                let shoves_5 = vec![
-                    ShoveEvent { time_s: 0.95, dv_xy: [1.35, 0.70], strength: 0.65 },
-                    ShoveEvent { time_s: 2.30, dv_xy: [0.85, 1.35], strength: 0.65 },
-                    ShoveEvent { time_s: 3.65, dv_xy: [-1.20, 0.95], strength: 0.65 },
-                    ShoveEvent { time_s: 5.00, dv_xy: [1.45, 0.40], strength: 0.65 },
-                    ShoveEvent { time_s: 6.35, dv_xy: [-0.90, 1.25], strength: 0.65 },
-                ];
-                let shoves_fall = vec![
-                    ShoveEvent { time_s: 1.00, dv_xy: [1.75, 0.40], strength: 0.80 },
-                    ShoveEvent { time_s: 2.45, dv_xy: [1.85, -0.60], strength: 0.85 },
-                    ShoveEvent { time_s: 3.90, dv_xy: [-2.10, 0.95], strength: 0.95 },
-                    ShoveEvent { time_s: 5.10, dv_xy: [2.75, 1.35], strength: 1.15 },
-                ];
-                let shoves_heavy = vec![
-                    ShoveEvent { time_s: 1.05, dv_xy: [2.20, 0.85], strength: 1.00 },
-                    ShoveEvent { time_s: 2.45, dv_xy: [-2.45, 1.10], strength: 1.05 },
-                    ShoveEvent { time_s: 3.75, dv_xy: [2.95, -1.35], strength: 1.20 },
-                ];
-                let (_, tel2) = rollout_balance_policy(&rig, &policy, "5 Hits", 123, 0.65, Some(shoves_5));
-                let (_, tel3) = rollout_balance_policy(&rig, &policy, "4 Hits->Fall", 7, 0.85, Some(shoves_fall));
-                let (_, tel4) = rollout_balance_policy(&rig, &policy, "3 Heavy Shoves", 1, 1.05, Some(shoves_heavy));
-                *balance_tel = Some((
-                    primary_tel.clone(),
-                    vec![primary_tel, tel2, tel3, tel4],
-                ));
+                let is_balance_policy = policy.obs_dim == BALANCE_OBS_DIM
+                    && policy.act_dim == BALANCE_ACT_DIM
+                    && rig.link_id("pelvis").is_some()
+                    && rig.link_id("foot_L").is_some();
 
-                let duration = clip.duration;
-                let mut clip = clip;
-                clip.name = name.clone();
+                let merged_clip = if is_balance_policy {
+                    let shove_scale = get_kw(&call.args, "shove_scale")
+                        .map(|v| v.as_f64())
+                        .transpose()?
+                        .unwrap_or(0.65);
+                    let shoves = vec![
+                        ShoveEvent { time_s: 0.45, dv_xy: [1.50 * shove_scale / 0.65, 0.35 * shove_scale / 0.65], strength: shove_scale },
+                        ShoveEvent { time_s: 2.10, dv_xy: [-1.40 * shove_scale / 0.65, 0.60 * shove_scale / 0.65], strength: shove_scale },
+                    ];
+                    let (rl_clip, primary_tel) =
+                        rollout_balance_policy(&rig, &policy, &label, seed, shove_scale, Some(shoves));
+                    *last_tel = Some(LastTelemetry::Balance(primary_tel.clone(), vec![primary_tel]));
+                    transition_inertial_quintic(&proc_head, &rl_clip, blend_dur, name.clone())
+                } else {
+                    let end_effector = get_kw(&call.args, "end_effector")
+                        .map(|v| v.as_str().map(|s| s.to_string()))
+                        .transpose()?;
+                    let task = get_kw(&call.args, "task")
+                        .map(|v| v.as_str().map(|s| s.to_string()))
+                        .transpose()?;
+                    let waypoints = parse_vec3_list(get_kw(&call.args, "targets"), sc)?;
+                    let ee_opt = end_effector.as_deref().or_else(|| {
+                        if policy.metadata.end_effector.is_empty() {
+                            None
+                        } else {
+                            Some(policy.metadata.end_effector.as_str())
+                        }
+                    });
+                    let spec = RigRlSpec::from_rig(&rig, ee_opt, task.as_deref())?;
+                    let (q_init, dq_init) =
+                        extract_joint_state_from_clip(&rig, &spec, &proc_head, proc_head.duration);
+
+                    let cfg = RigRolloutConfig {
+                        label: label.clone(),
+                        seed,
+                        duration: rl_dur,
+                        fps,
+                        end_effector: end_effector.clone(),
+                        task: task.clone(),
+                        waypoints,
+                        q_init: Some(q_init),
+                        dq_init: Some(dq_init),
+                    };
+                    let (rl_clip, mut primary_tel) = rollout_rig_policy(&rig, &policy, &cfg)?;
+                    let mut blended =
+                        transition_inertial_quintic(&proc_head, &rl_clip, blend_dur, name.clone());
+                    if return_home {
+                        let home = build_rest_hold_clip(&rig, 0.9, fps);
+                        blended =
+                            transition_inertial_quintic(&blended, &home, blend_dur, name.clone());
+                    }
+
+                    // Shift primary telemetry timestamps by `proc_head.duration` and mark blend seam
+                    let offset = proc_head.duration;
+                    for f in &mut primary_tel.frames {
+                        f.time_s += offset;
+                    }
+                    primary_tel.duration_s = blended.duration;
+                    primary_tel.blend_time_s = Some(offset);
+
+                    let mut scenarios = vec![primary_tel.clone()];
+                    for (idx, off) in [(2usize, 101u64), (3, 202), (4, 303)] {
+                        let sc_cfg = RigRolloutConfig {
+                            label: format!("Seed #{}", seed.wrapping_add(off)),
+                            seed: seed.wrapping_add(off),
+                            duration: rl_dur,
+                            fps,
+                            end_effector: end_effector.clone(),
+                            task: task.clone(),
+                            waypoints: Vec::new(),
+                            q_init: None,
+                            dq_init: None,
+                        };
+                        if let Ok((_, t)) = rollout_rig_policy(&rig, &policy, &sc_cfg) {
+                            scenarios.push(t);
+                        }
+                        let _ = idx;
+                    }
+                    *last_tel = Some(LastTelemetry::Rig(primary_tel, scenarios));
+                    blended
+                };
+
+                let total_d = merged_clip.duration;
+                let out_fps = merged_clip.fps;
                 Ok(RuntimeVal::ClipBuilder {
                     rig,
                     name,
-                    duration,
-                    fps,
+                    duration: total_d,
+                    fps: out_fps,
                     looped: false,
                     actuates: Vec::new(),
-                    clip: Some(clip),
+                    clip: Some(merged_clip),
                     lint_cfg: lc,
                 })
             }
@@ -1899,6 +2132,24 @@ impl BoneDryEngine {
                         Some(bd) if p.is_relative() => bd.join(p),
                         _ => p.to_path_buf(),
                     };
+                    if full.to_string_lossy().ends_with(".telemetry.png") {
+                        if let (Some(c), Some(tel)) = (clip_opt.as_ref(), last_tel.as_ref().or(self.last_telemetry.as_ref())) {
+                            let bytes = match tel {
+                                LastTelemetry::Balance(pt, sc) => {
+                                    render_balance_telemetry_sheet_png(&rig, c, pt, sc)
+                                }
+                                LastTelemetry::Rig(pt, sc) => {
+                                    render_rig_telemetry_sheet_png(&rig, c, pt, sc)
+                                }
+                            };
+                            pending_artifacts.push(ExportArtifact {
+                                path: full,
+                                bytes,
+                                mime: "image/png".to_string(),
+                            });
+                            continue;
+                        }
+                    }
                     let ctx = ExportContext {
                         rig: &rig,
                         clip: clip_opt.as_ref(),
@@ -1954,4 +2205,68 @@ fn parse_deform_mode(v: Option<&Value>) -> Result<DeformMode, String> {
         Some("lbs") => Ok(DeformMode::Lbs),
         Some(other) => Err(format!("invalid deform mode '{other}' (expected cor, dqs, or lbs)")),
     }
+}
+
+fn parse_vec3_list(v: Option<&Value>, scale: f64) -> Result<Vec<Vec3>, String> {
+    let Some(val) = v else {
+        return Ok(Vec::new());
+    };
+    let items = val.as_list()?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(item.as_vec3()? * scale);
+    }
+    Ok(out)
+}
+
+fn slice_clip_head(clip: &Clip, duration: f64, fps: f64) -> Clip {
+    let dur = duration.clamp(0.05, clip.duration.max(0.05));
+    let fps = fps.max(clip.fps).max(10.0);
+    let mut out = Clip::new(format!("{}_head", clip.name), dur, fps, false);
+    let n = out.num_frames();
+    let mut tracks = Vec::with_capacity(clip.link_tracks.len());
+    for tr in &clip.link_tracks {
+        let mut positions = Vec::with_capacity(n);
+        let mut rotations = Vec::with_capacity(n);
+        let mut scales = Vec::with_capacity(n);
+        for &t in &out.times {
+            let tf = clip
+                .sample_link_pose(tr.link_id, t.min(clip.duration))
+                .unwrap_or_default();
+            let q = if let Some(&prev) = rotations.last() {
+                tf.rot.align_hemisphere(prev)
+            } else {
+                tf.rot
+            };
+            positions.push(tf.pos);
+            rotations.push(q);
+            scales.push(tf.scale);
+        }
+        tracks.push(LinkTrack {
+            link_id: tr.link_id,
+            link_name: tr.link_name.clone(),
+            positions,
+            rotations,
+            scales,
+        });
+    }
+    out.link_tracks = tracks;
+    out
+}
+
+fn build_rest_hold_clip(rig: &RigGraph, duration: f64, fps: f64) -> Clip {
+    let mut out = Clip::new("home_hold", duration.max(0.2), fps.max(10.0), false);
+    let n = out.num_frames();
+    out.link_tracks = rig
+        .links
+        .iter()
+        .map(|l| LinkTrack {
+            link_id: l.id,
+            link_name: l.name.clone(),
+            positions: vec![l.rest_world.pos; n],
+            rotations: vec![l.rest_world.rot; n],
+            scales: vec![l.rest_world.scale; n],
+        })
+        .collect();
+    out
 }

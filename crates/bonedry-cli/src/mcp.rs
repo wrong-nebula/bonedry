@@ -40,6 +40,7 @@ pub fn run_stdio_mcp() -> Result<(), String> {
                 "serverInfo": { "name": "bonedry", "version": env!("CARGO_PKG_VERSION") }
             })),
             "notifications/initialized" => continue,
+            "ping" => Ok(json!({})),
             "tools/list" => Ok(tools_list_schema()),
             "tools/call" => handle_tool_call(&mut engine, params),
             _ => Err(format!("unknown method '{method}'")),
@@ -66,7 +67,7 @@ pub fn tools_list_schema() -> Value {
         "tools": [
             {
                 "name": "eval",
-                "description": "Evaluate BoneDry-Pipe rigging/kinematics/animation script transactionally (optional fused out=[.png,.glb,.mjcf,.urdf,.ue.glb]). Returns compact diff; lint omitted when clean.",
+                "description": "Evaluate BoneDry-Pipe rigging/kinematics/RL script transactionally (optional fused out=[.glb,.png,.telemetry.png,.puffer.py,.mjcf,.urdf,.usda,.ue.glb,.godot.glb,.unity.glb]). Supports load(\"path.glb\"), rig_from_parts, joint, actuate, ik_track, walk_cycle, wind_sway, policy_rollout, policy_blend, transition, and strict swept-CCD lint.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -96,13 +97,14 @@ pub fn tools_list_schema() -> Value {
             },
             {
                 "name": "export",
-                "description": "Export active rig and clip to .png (8-frame strip), .glb, .mjcf, .urdf (+ loss report), or addon formats.",
+                "description": "Export active rig and clip to .glb, .png (8-frame strip), .telemetry.png (12-frame RL sheet), .puffer.py (PufferLib C-ABI env), .mjcf, .urdf (+ loss report), .usda, .ue.glb, .godot.glb, or .unity.glb. Accepts out=[...], paths=[...], or path=\"...\".",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "out": { "type": "array", "items": { "type": "string" } }
-                    },
-                    "required": ["out"]
+                        "out": { "type": "array", "items": { "type": "string" } },
+                        "paths": { "type": "array", "items": { "type": "string" } },
+                        "path": { "type": "string" }
+                    }
                 }
             }
         ]
@@ -153,12 +155,20 @@ pub fn handle_tool_call(engine: &mut BoneDryEngine, params: &Value) -> Result<Va
             }
         }
         "export" => {
-            let outs: Vec<PathBuf> = args["out"]
-                .as_array()
-                .ok_or("export requires 'out' array")?
-                .iter()
-                .filter_map(|v| v.as_str().map(PathBuf::from))
-                .collect();
+            let mut outs: Vec<PathBuf> = Vec::new();
+            if let Some(arr) = args["out"].as_array().or_else(|| args["paths"].as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        outs.push(PathBuf::from(s));
+                    }
+                }
+            }
+            if let Some(single) = args["path"].as_str() {
+                outs.push(PathBuf::from(single));
+            }
+            if outs.is_empty() {
+                return Err("export requires 'out', 'paths', or 'path'".into());
+            }
             let paths = engine.export_paths(&outs, None)?;
             Ok(json!({ "exported": paths }))
         }

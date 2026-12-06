@@ -2,6 +2,7 @@ pub mod balance_rl;
 pub mod inertialize;
 pub mod locomotion;
 pub mod procedural;
+pub mod rig_rl;
 pub mod spring;
 pub mod wind;
 
@@ -9,6 +10,10 @@ pub use balance_rl::{
     build_humanoid_balance_rig, rollout_balance_policy, BalanceEnv, BalanceEpisodeTelemetry,
     BalanceFrameTelemetry, BootPlant, PolicyLayer, PolicyMetadata, PolicyMlp, ShoveEvent,
     BALANCE_ACT_DIM, BALANCE_OBS_DIM,
+};
+pub use rig_rl::{
+    extract_joint_state_from_clip, rollout_rig_policy, RigEpisodeTelemetry, RigFrameTelemetry,
+    RigRlEnv, RigRlJoint, RigRlJointKind, RigRlLink, RigRlSpec, RigRolloutConfig,
 };
 
 pub use inertialize::{transition_inertial_quintic, QuinticInertializer};

@@ -12,7 +12,7 @@
 use crate::png::encode_rgb_png;
 use crate::raster::{Camera, Framebuffer};
 use bonedry_core::{Clip, RigGraph, Vec3};
-use bonedry_motion::BalanceEpisodeTelemetry;
+use bonedry_motion::{BalanceEpisodeTelemetry, RigEpisodeTelemetry};
 use std::f64::consts::PI;
 
 const BG_DARK: [u8; 3] = [10, 12, 16];
@@ -596,6 +596,348 @@ pub fn render_balance_telemetry_sheet_png(
         rgb.push(px[2]);
     }
     encode_rgb_png(total_w as u32, total_h as u32, &rgb)
+}
+
+/// Render a 1920x1540 2x2-SSAA diagnostic RL telemetry sheet for **any** generic articulated rig
+/// (Forma robot arm, quadruped, mechanism): 12 isometric key frames + 4 top-down XY workspace plots.
+pub fn render_rig_telemetry_sheet_png(
+    rig: &RigGraph,
+    clip: &Clip,
+    primary_tel: &RigEpisodeTelemetry,
+    bottom_scenarios: &[RigEpisodeTelemetry],
+) -> Vec<u8> {
+    let cols = 4usize;
+    let rows_3d = 3usize;
+    let tw = 480usize;
+    let th_3d = 360usize;
+    let th_traj = 360usize;
+    let header_h = 100usize;
+    let total_w = cols * tw;
+    let total_h = header_h + rows_3d * th_3d + th_traj;
+
+    let mut fb_all = Framebuffer::new(total_w, total_h);
+    fb_all.color.fill(BG_DARK);
+
+    // Header banner
+    let header_title = format!(
+        "GENERIC RIG RL - {} ({}) - 12 KEY FRAMES",
+        primary_tel.rig_name.to_uppercase(),
+        primary_tel.label.to_uppercase()
+    );
+    draw_text_scaled(&mut fb_all, 18, 22, &header_title, 2, WHITE_HI);
+    let legend = "CYAN=EE TRAIL  AMBER=TARGET  GREEN=REACHED  MAGENTA=BLEND SEAM";
+    draw_text_scaled(&mut fb_all, 18, 62, legend, 1, TEXT_MID);
+    let summary = format!(
+        "WP={}/{}  MIN_CLR={:.1}CM  FINAL_ERR={:.1}CM  COL={}",
+        primary_tel.waypoints_reached,
+        primary_tel.waypoints.len(),
+        primary_tel.min_clearance_overall_m * 100.0,
+        primary_tel.final_err_m * 100.0,
+        primary_tel.collisions
+    );
+    let sw = text_width(&summary, 2);
+    let sum_col = if primary_tel.collisions == 0 { GREEN_UP } else { RED_HIT };
+    draw_text_scaled(&mut fb_all, (total_w as i32 - sw - 20).max(18), 32, &summary, 2, sum_col);
+    for x in 0..total_w {
+        fb_all.color[(header_h - 2) * total_w + x] = BORDER_NORMAL;
+    }
+
+    // Compute stable workspace bounding sphere across clip
+    let mut bmin = Vec3::splat(1e9);
+    let mut bmax = Vec3::splat(-1e9);
+    for sample_i in 0..8 {
+        let t = clip.duration * (sample_i as f64 / 7.0);
+        let poses = clip.sample_all_links(rig, t);
+        for (li, link) in rig.links.iter().enumerate() {
+            if let Some(ref m) = link.mesh {
+                for &p in &m.positions {
+                    let wp = poses[li].transform_point(p);
+                    bmin = bmin.min(wp);
+                    bmax = bmax.max(wp);
+                }
+            }
+        }
+    }
+    for wp in &primary_tel.waypoints {
+        let v = Vec3::from_array(*wp);
+        bmin = bmin.min(v);
+        bmax = bmax.max(v);
+    }
+    if bmin.x > bmax.x {
+        bmin = Vec3::new(-0.4, -0.4, 0.0);
+        bmax = Vec3::new(0.4, 0.4, 0.6);
+    }
+    let center = (bmin + bmax) * 0.5;
+    let radius = ((bmax - bmin).length() * 0.5).max(0.25);
+
+    // Pick 12 evenly spaced telemetry indices
+    let n_tel = primary_tel.frames.len().max(1);
+    let mut key_indices = Vec::with_capacity(12);
+    for k in 0..12 {
+        let idx = ((k as f64 / 11.0) * (n_tel.saturating_sub(1) as f64)).round() as usize;
+        key_indices.push(idx.min(n_tel - 1));
+    }
+
+    for (ti, &fi) in key_indices.iter().enumerate() {
+        let tile = render_rig_tile(rig, clip, primary_tel, fi, ti + 1, tw, th_3d, center, radius);
+        let ox = (ti % cols) * tw;
+        let oy = header_h + (ti / cols) * th_3d;
+        for y in 0..th_3d {
+            let src_row = y * tw;
+            let dst_row = (oy + y) * total_w + ox;
+            fb_all.color[dst_row..(dst_row + tw)].copy_from_slice(&tile[src_row..(src_row + tw)]);
+        }
+    }
+
+    for ci in 0..4 {
+        let tel = bottom_scenarios.get(ci).unwrap_or(primary_tel);
+        let panel = render_rig_trajectory_panel(rig, tel, tw, th_traj);
+        let ox = ci * tw;
+        let oy = header_h + rows_3d * th_3d;
+        for y in 0..th_traj {
+            let src_row = y * tw;
+            let dst_row = (oy + y) * total_w + ox;
+            fb_all.color[dst_row..(dst_row + tw)].copy_from_slice(&panel[src_row..(src_row + tw)]);
+        }
+    }
+
+    let mut rgb = Vec::with_capacity(total_w * total_h * 3);
+    for px in &fb_all.color {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    encode_rgb_png(total_w as u32, total_h as u32, &rgb)
+}
+
+fn render_rig_tile(
+    rig: &RigGraph,
+    clip: &Clip,
+    tel: &RigEpisodeTelemetry,
+    frame_idx: usize,
+    tile_num: usize,
+    tw: usize,
+    th: usize,
+    center: Vec3,
+    radius: f64,
+) -> Vec<[u8; 3]> {
+    let ss = 2usize;
+    let rw = tw * ss;
+    let rh = th * ss;
+    let mut fb = Framebuffer::new(rw, rh);
+    fb.color.fill(BG_DARK);
+
+    let f = &tel.frames[frame_idx.min(tel.frames.len().saturating_sub(1))];
+    let eye = center + Vec3::new(radius * 2.15, -radius * 2.05, radius * 1.45);
+    let cam = Camera::look_at(
+        eye,
+        center - Vec3::new(0.0, 0.0, radius * 0.08),
+        Vec3::Z,
+        36.0,
+        rw as f64 / rh as f64,
+    );
+
+    // Floor grid around rig center
+    let step = (radius * 0.35).clamp(0.10, 0.50);
+    let gx0 = (center.x / step).floor() as i32;
+    let gy0 = (center.y / step).floor() as i32;
+    let half_n = 7i32;
+    for i in -half_n..=half_n {
+        let x = (gx0 + i) as f64 * step;
+        let y_a = (gy0 - half_n) as f64 * step;
+        let y_b = (gy0 + half_n) as f64 * step;
+        let col = if i % 2 == 0 { GRID_MAJOR } else { GRID_LINE };
+        if let (Some(p0), Some(p1)) = (cam.project(Vec3::new(x, y_a, 0.0), rw, rh), cam.project(Vec3::new(x, y_b, 0.0), rw, rh)) {
+            draw_line_alpha(&mut fb, p0.0 as i32, p0.1 as i32, p1.0 as i32, p1.1 as i32, col, 0.80);
+        }
+        let y = (gy0 + i) as f64 * step;
+        let x_a = (gx0 - half_n) as f64 * step;
+        let x_b = (gx0 + half_n) as f64 * step;
+        if let (Some(p0), Some(p1)) = (cam.project(Vec3::new(x_a, y, 0.0), rw, rh), cam.project(Vec3::new(x_b, y, 0.0), rw, rh)) {
+            draw_line_alpha(&mut fb, p0.0 as i32, p0.1 as i32, p1.0 as i32, p1.1 as i32, col, 0.80);
+        }
+    }
+
+    // End-effector 3D trail up to `frame_idx`
+    let blend_t = tel.blend_time_s.unwrap_or(-1.0);
+    for i in 1..=frame_idx.min(tel.frames.len().saturating_sub(1)) {
+        let p_a = Vec3::from_array(tel.frames[i - 1].ee_pos);
+        let p_b = Vec3::from_array(tel.frames[i].ee_pos);
+        let col = if blend_t > 0.0 && (tel.frames[i].time_s - blend_t).abs() < 0.25 {
+            MAGENTA
+        } else {
+            CYAN
+        };
+        if let (Some(s0), Some(s1)) = (cam.project(p_a, rw, rh), cam.project(p_b, rw, rh)) {
+            fb.draw_thick_line_2d(s0.0 as i32, s0.1 as i32, s1.0 as i32, s1.1 as i32, ss as i32, col);
+        }
+    }
+
+    // Draw all rig meshes at `f.time_s`
+    let poses = clip.sample_all_links(rig, f.time_s);
+    for (li, link) in rig.links.iter().enumerate() {
+        if let Some(ref mesh) = link.mesh {
+            let tint_red = f.min_clearance_m < 0.0 && !link.is_static;
+            fb.draw_mesh(mesh, &poses[li], &cam, (li + 1) as u16, tint_red);
+        }
+    }
+    fb.apply_silhouettes();
+
+    // Target 3D crosshair & ring + error line from EE tip
+    let tgt = Vec3::from_array(f.target_pos);
+    let ee = Vec3::from_array(f.ee_pos);
+    let reached_now = f.err_m < 0.045;
+    let tgt_col = if reached_now { GREEN_UP } else { AMBER };
+    if let (Some(st), Some(se)) = (cam.project(tgt, rw, rh), cam.project(ee, rw, rh)) {
+        draw_line_alpha(&mut fb, se.0 as i32, se.1 as i32, st.0 as i32, st.1 as i32, tgt_col, 0.85);
+        draw_ring_2d(&mut fb, st.0 as i32, st.1 as i32, (12 * ss) as i32, (2 * ss) as i32, tgt_col, 0.95);
+        fb.draw_circle_2d(st.0 as i32, st.1 as i32, (3 * ss) as i32, WHITE_HI);
+        fb.draw_circle_2d(se.0 as i32, se.1 as i32, (4 * ss) as i32, CYAN);
+    }
+
+    let tile_rgb = fb.downsample_box(ss);
+    let mut out = Framebuffer {
+        w: tw,
+        h: th,
+        color: tile_rgb,
+        depth: Vec::new(),
+        obj_id: Vec::new(),
+    };
+
+    let title = format!("{} WP={}/{}", tel.label.to_uppercase(), f.waypoint_idx + 1, tel.waypoints.len().max(1));
+    draw_text_scaled(&mut out, 10, 10, &title, 1, WHITE_HI);
+    let stats = format!(
+        "T={:.2}S ERR={:.1}CM CLR={:.1}CM",
+        f.time_s,
+        f.err_m * 100.0,
+        f.min_clearance_m * 100.0
+    );
+    draw_text_scaled(&mut out, 10, 24, &stats, 1, TEXT_MID);
+
+    // Status pill top-right
+    let (badge_txt, badge_bg) = if f.min_clearance_m < 0.0 {
+        ("COLLIDE", RED_HIT)
+    } else if blend_t > 0.0 && (f.time_s - blend_t).abs() < 0.25 {
+        ("BLEND", MAGENTA)
+    } else if reached_now {
+        ("LOCKED", GREEN_UP)
+    } else {
+        ("SEEK", AMBER)
+    };
+    let bw = text_width(badge_txt, 1) + 12;
+    fill_rect(&mut out, tw as i32 - bw - 10, 8, bw, 16, badge_bg, 0.92);
+    draw_text_scaled(&mut out, tw as i32 - bw - 4, 12, badge_txt, 1, [12, 14, 18]);
+
+    // Tile index bottom-right
+    let idx_str = format!("#{tile_num}");
+    let iw = text_width(&idx_str, 1) + 10;
+    fill_rect(&mut out, tw as i32 - iw - 8, th as i32 - 22, iw, 16, CHIP_OFF, 0.88);
+    draw_text_scaled(&mut out, tw as i32 - iw - 3, th as i32 - 18, &idx_str, 1, TEXT_MID);
+
+    stroke_rect(&mut out, 0, 0, tw as i32, th as i32, BORDER_NORMAL);
+    out.color
+}
+
+fn render_rig_trajectory_panel(
+    rig: &RigGraph,
+    tel: &RigEpisodeTelemetry,
+    pw: usize,
+    ph: usize,
+) -> Vec<[u8; 3]> {
+    let mut fb = Framebuffer::new(pw, ph);
+    fb.color.fill(BG_DARK);
+
+    let title = format!("{} (S{})", tel.label.to_uppercase(), tel.seed);
+    draw_text_scaled(&mut fb, 12, 10, &title, 1, WHITE_HI);
+    let status = format!("WP {}/{}  ERR {:.1}CM", tel.waypoints_reached, tel.waypoints.len(), tel.final_err_m * 100.0);
+    let st_col = if tel.collisions == 0 && tel.waypoints_reached > 0 { GREEN_UP } else { AMBER };
+    draw_text_scaled(&mut fb, 12, 24, &status, 1, st_col);
+
+    // XY bounds from EE path, waypoints, and static obstacle links
+    let mut min_x = -0.35f64;
+    let mut max_x = 0.35f64;
+    let mut min_y = -0.35f64;
+    let mut max_y = 0.35f64;
+    for f in &tel.frames {
+        min_x = min_x.min(f.ee_pos[0]);
+        max_x = max_x.max(f.ee_pos[0]);
+        min_y = min_y.min(f.ee_pos[1]);
+        max_y = max_y.max(f.ee_pos[1]);
+    }
+    for wp in &tel.waypoints {
+        min_x = min_x.min(wp[0]);
+        max_x = max_x.max(wp[0]);
+        min_y = min_y.min(wp[1]);
+        max_y = max_y.max(wp[1]);
+    }
+    let span = (max_x - min_x).max(max_y - min_y).max(0.5) * 1.25;
+    let cx = 0.5 * (min_x + max_x);
+    let cy = 0.5 * (min_y + max_y);
+    let plot_x0 = 24.0;
+    let plot_y0 = 46.0;
+    let plot_w = (pw as f64) - 48.0;
+    let plot_h = (ph as f64) - 76.0;
+    let scale = plot_w.min(plot_h) / span;
+    let map_xy = |wx: f64, wy: f64| -> (i32, i32) {
+        let sx = plot_x0 + plot_w * 0.5 + (wx - cx) * scale;
+        let sy = plot_y0 + plot_h * 0.5 - (wy - cy) * scale;
+        (sx as i32, sy as i32)
+    };
+
+    // Grid
+    for g in -4..=4 {
+        let v = g as f64 * 0.15;
+        let (x0, y0) = map_xy(cx + v, cy - span * 0.45);
+        let (x1, y1) = map_xy(cx + v, cy + span * 0.45);
+        draw_line_alpha(&mut fb, x0, y0, x1, y1, GRID_LINE, 0.7);
+        let (x0, y0) = map_xy(cx - span * 0.45, cy + v);
+        let (x1, y1) = map_xy(cx + span * 0.45, cy + v);
+        draw_line_alpha(&mut fb, x0, y0, x1, y1, GRID_LINE, 0.7);
+    }
+
+    // Draw static obstacle footprints (including Fixed-joint non-root obstacles)
+    for (li, link) in rig.links.iter().enumerate() {
+        let fixed_to_root = rig.joints.iter().any(|j| {
+            j.child.0 == li
+                && matches!(j.kind, bonedry_core::JointKind::Fixed)
+                && (j.parent == rig.root || rig.links[j.parent.0].is_static)
+        });
+        if li != rig.root.0 && (link.is_static || fixed_to_root) {
+            let p = link.rest_world.transform_point(link.inertial.com_local);
+            let (sx, sy) = map_xy(p.x, p.y);
+            let r_world = link
+                .mesh
+                .as_ref()
+                .map(|m| {
+                    let a = m.aabb();
+                    0.5 * (a.max.x - a.min.x).max(a.max.y - a.min.y)
+                })
+                .unwrap_or(0.05);
+            let r_px = (r_world * scale).clamp(6.0, 28.0) as i32;
+            fill_rect(&mut fb, sx - r_px, sy - r_px, r_px * 2, r_px * 2, RED_HIT, 0.55);
+            stroke_rect(&mut fb, sx - r_px, sy - r_px, r_px * 2, r_px * 2, RED_HIT);
+        }
+    }
+
+    // Draw EE path
+    for i in 1..tel.frames.len() {
+        let (x0, y0) = map_xy(tel.frames[i - 1].ee_pos[0], tel.frames[i - 1].ee_pos[1]);
+        let (x1, y1) = map_xy(tel.frames[i].ee_pos[0], tel.frames[i].ee_pos[1]);
+        fb.draw_thick_line_2d(x0, y0, x1, y1, 2, CYAN);
+    }
+
+    // Draw waypoints
+    for (wi, wp) in tel.waypoints.iter().enumerate() {
+        let (sx, sy) = map_xy(wp[0], wp[1]);
+        draw_ring_2d(&mut fb, sx, sy, 8, 2, AMBER, 0.95);
+        let lbl = format!("{}", wi + 1);
+        draw_text_scaled(&mut fb, sx + 10, sy - 4, &lbl, 1, AMBER);
+    }
+
+    let foot = format!("MIN_CLR {:.1}CM  COL {}", tel.min_clearance_overall_m * 100.0, tel.collisions);
+    draw_text_scaled(&mut fb, 12, ph as i32 - 18, &foot, 1, TEXT_DIM);
+    stroke_rect(&mut fb, 0, 0, pw as i32, ph as i32, BORDER_NORMAL);
+    fb.color
 }
 
 fn glyph_ascii_5x7(c: char) -> [u8; 7] {
