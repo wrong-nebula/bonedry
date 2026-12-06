@@ -4,7 +4,9 @@ use bonedry_core::{
     AddonManifest, BoneDryAddon, Clip, ExporterAddon, LintIssue, LintReport, LintRuleAddon,
     LintSeverity, RigGraph,
 };
-pub use usda::{emit_usda, UsdExportOptions, UsdaExporter};
+pub use usda::{
+    emit_layered_usda, emit_usda, LayeredUsdaExporter, UsdExportOptions, UsdaExporter,
+};
 
 /// Validates OpenUSD schema readiness (valid prim identifier characters, unit quaternions, finite inertia).
 pub struct UsdSchemaLint;
@@ -54,13 +56,13 @@ impl BoneDryAddon for UsdAddon {
             id: "bonedry-usd".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             description: "OpenUSD (.usda) exporter with UsdPhysics, mjcPhysics (Isaac Lab / Newton), and UsdSkel".into(),
-            extensions: vec![".usda".into(), ".usd".into()],
-            profiles: vec!["isaac-lab".into(), "usd-skel".into()],
+            extensions: vec![".layered.usda".into(), ".usda".into(), ".usd".into()],
+            profiles: vec!["isaac-lab".into(), "usd-skel".into(), "vfx-cfx".into()],
         }
     }
 
     fn exporters(&self) -> Vec<Box<dyn ExporterAddon>> {
-        vec![Box::new(UsdaExporter)]
+        vec![Box::new(LayeredUsdaExporter), Box::new(UsdaExporter)]
     }
 
     fn lint_rules(&self) -> Vec<Box<dyn LintRuleAddon>> {

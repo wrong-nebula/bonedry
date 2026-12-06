@@ -4,6 +4,7 @@ pub mod facial;
 pub mod gamedev;
 pub mod inertialize;
 pub mod locomotion;
+pub mod mocap;
 pub mod polish;
 pub mod procedural;
 pub mod ragdoll_death;
@@ -11,6 +12,7 @@ pub mod retarget;
 pub mod rig_rl;
 pub mod scene_pair;
 pub mod spring;
+pub mod stylized;
 pub mod traversal;
 pub mod wind;
 
@@ -39,8 +41,13 @@ pub use gamedev::{
     generate_hit_react_3d, generate_idle_breathe_3d, generate_run_cycle_3d,
     generate_swing_attack_3d, mirror_clip_3d,
 };
+pub use mocap::{clean_mocap_3d, CleanMocapConfig};
 pub use polish::{
     apply_foot_lock_2d, apply_foot_lock_3d, apply_motion_polish_2d, apply_motion_polish_3d,
+};
+pub use stylized::{
+    apply_hitstop_2d, apply_hitstop_3d, apply_jiggle_bone_2d, apply_jiggle_bone_3d,
+    apply_squash_stretch_3d, apply_stepped_2d, apply_stepped_3d,
 };
 pub use ragdoll_death::{generate_ragdoll_death_2d, generate_ragdoll_death_3d};
 pub use scene_pair::{compose_pair_scene_2d, compose_pair_scene_3d};

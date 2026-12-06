@@ -110,7 +110,8 @@ pub fn check_track_hygiene(clip: &Clip) -> LintReport {
                 });
                 break;
             }
-            if (s.x - s.y).abs() > 1e-4 || (s.y - s.z).abs() > 1e-4 {
+            let is_vol_squash = clip.is_stylized_stepped && (s.x * s.y * s.z - 1.0).abs() < 1e-2;
+            if !is_vol_squash && ((s.x - s.y).abs() > 1e-4 || (s.y - s.z).abs() > 1e-4) {
                 report.push(LintIssue {
                     severity: LintSeverity::Warning,
                     code: "NON_UNIFORM_SCALE".into(),

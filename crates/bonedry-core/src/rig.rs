@@ -1,4 +1,4 @@
-use crate::cloth::ClothGarment3D;
+use crate::cloth::{ClothGarment3D, GroomCurves3D};
 use crate::gamedev::{EquippedProp3D, Socket3D};
 use crate::math::{Mat3, Quat, Transform, Vec3};
 use crate::mesh::TriMesh;
@@ -243,6 +243,9 @@ pub struct RigGraph {
     /// 3D XPBD cloth garments attached to rig links.
     #[serde(default)]
     pub cloths: Vec<ClothGarment3D>,
+    /// Guide-driven 3D hair/fur grooms (`UsdGeomBasisCurves`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grooms: Vec<GroomCurves3D>,
     /// Named weapon/prop/VFX attachment sockets bound to rig links.
     #[serde(default)]
     pub sockets: Vec<Socket3D>,
@@ -265,6 +268,7 @@ impl RigGraph {
             contact_excludes: Vec::new(),
             skinned_meshes: Vec::new(),
             cloths: Vec::new(),
+            grooms: Vec::new(),
             sockets: Vec::new(),
             equipped_props: Vec::new(),
         }

@@ -240,6 +240,7 @@ impl ExporterAddon for Ue5UsdaExporter {
             length_scale: 100.0,
             include_physics: true,
             include_skel: true,
+            ..UsdExportOptions::default()
         };
         let usda = emit_usda(&ue_rig, ue_clip.as_ref(), &opts);
         let retarget = build_ue5_retarget_map(&ue_rig, ue_clip.as_ref(), baked);

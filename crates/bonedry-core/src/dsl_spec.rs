@@ -55,6 +55,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "bone",
     "bone_2d",
     "car_2d",
+    "clean_mocap",
     "cloth_cape",
     "cloth_cape_2d",
     "cloth_hair",
@@ -76,9 +77,11 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "extrude_3d",
     "foot_lock",
     "gear_couple",
+    "groom_curves",
     "ground_plane",
     "hit_react",
     "hitbox",
+    "hitstop",
     "humanoid_balance_rig",
     "idle_breathe",
     "ik_2d",
@@ -86,6 +89,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "ik_constraint_2d",
     "ik_track",
     "ik_track_2d",
+    "jiggle_bone",
     "joint",
     "joint_2d",
     "jump_arc",
@@ -98,6 +102,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "lip_sync",
     "load",
     "load_anim",
+    "load_bvh",
     "load_svg",
     "look_at",
     "loop_connect",
@@ -146,6 +151,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "scale_rig",
     "secondary_chain",
     "secondary_chain_2d",
+    "shutter",
     "simulate",
     "simulate_2d",
     "skeleton",
@@ -154,6 +160,7 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "socket",
     "squash_stretch",
     "state_machine",
+    "stepped",
     "strafe_pack",
     "swap_slot",
     "swing_attack",
@@ -260,8 +267,11 @@ Ragdoll, Synced Duels, Facial, Props & Engine Packs:
   event("vfx_slash", at=0.28, value="impact") | hitbox("slash", bone="forearm_R", from=0.18, to=0.35, radius=0.22, damage=30, kind="hitbox"|"hurtbox"|"iframe")
   swap_slot("slot_head", at=0.16, attachment="battle_cry") | root_motion("extract"|"in_place") | pack_clips([slash, idle, walk, run])
   state_machine(entry="idle", transitions=[("idle","run",0.15,"speed>0.5")])
-  load_anim("mocap.glb") | retarget(src_clip, foot_lock=true)
+  load_anim("mocap.glb") | load_bvh("walk.bvh", scale=0.01, up="y") | clean_mocap(denoise=2, foot_lock=true, ground_z=0) | retarget(src_clip, foot_lock=true)
+  stepped(fps=12, keep_root_smooth=true) | squash_stretch(amount=0.22, at=0.35) | hitstop(at=0.28, frames=3, shake=0.015) | jiggle_bone("chest", stiffness=75, damping=5.5)
+  groom_curves("hair_groom", attach="head", guides=8, strands=48, length=0.42, clump=0.45) | shutter(subframes=3, open=-0.25, close=0.25)
   rope_3d("r", from=..., to=..., segments=8, pin_end=false) | rope_2d(...) | prop_chest("c") | prop_chest_2d("c") | prop_door("d") | prop_sign("s")
+  VFX USD Exports: .usda (points + velocities + accelerations + UsdGeomBasisCurves) | .layered.usda (root + _rig/_anim/_cfx subLayers)
 "#;
 
 /// Focused Robotics, MuJoCo/URDF/OpenUSD & PufferLib RL reference.

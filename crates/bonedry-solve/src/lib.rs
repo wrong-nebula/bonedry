@@ -3,11 +3,13 @@ pub mod collision;
 pub mod d2;
 pub mod fabrik;
 pub mod fk;
+pub mod groom3d;
 pub mod ik_2bone;
 pub mod ik_sdls;
 pub mod xpbd;
 
 pub use cloth3d::{simulate_cloth_3d, ClothSim3DConfig};
+pub use groom3d::simulate_grooms_3d;
 pub use collision::{
     resolve_clip_collisions, ColliderSet, CollisionResolveConfig, CollisionResolveReport,
     CollisionScratch, ContactPair, ConvexProxy,

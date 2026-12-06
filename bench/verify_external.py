@@ -38,6 +38,9 @@ EXAMPLES_3D = [
     "examples/gamedev_3d_quadruped_gallop.bd",
     "examples/gamedev_3d_clean_knight.bd",
     "examples/gamedev_3d_duel_pair.bd",
+    "examples/mocap_bvh_cleanup.bd",
+    "examples/stylized_combat_3d.bd",
+    "examples/vfx_groom_cfx_usd.bd",
 ]
 
 EXAMPLES_2D = [
@@ -400,8 +403,10 @@ def main() -> int:
             outs = [tmpdir / f"{stem}.glb", tmpdir / f"{stem}.png"]
             if stem in ("four_bar", "ik_robot_arm"):
                 outs += [tmpdir / f"{stem}.mjcf", tmpdir / f"{stem}.urdf", tmpdir / f"{stem}.usda"]
-            if stem == "3d_biped_cloth_cape":
+            if stem in ("3d_biped_cloth_cape", "vfx_groom_cfx_usd"):
                 outs += [tmpdir / f"{stem}.usda"]
+            if stem == "vfx_groom_cfx_usd":
+                outs += [tmpdir / f"{stem}.layered.usda"]
             if stem == "gamedev_3d_knight_equipped":
                 outs += [tmpdir / f"{stem}.godot.tscn"]
             cmd = [str(NATIVE_BIN), "eval", "--strict", "--deny-warnings", "--json", ex]

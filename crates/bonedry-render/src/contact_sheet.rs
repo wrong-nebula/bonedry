@@ -233,6 +233,84 @@ pub fn render_contact_sheet_png(
                 false,
             );
         }
+        // Rasterize guide-driven 3D groom curves as Z-buffered tapered hair ribbons
+        for (gi, groom) in rig.grooms.iter().enumerate() {
+            let cvs = groom.cvs_per_strand;
+            if cvs < 2 {
+                continue;
+            }
+            let sampled_pts: Option<(usize, Vec<Vec3>)> = clip.and_then(|c| {
+                let gt = c.groom_tracks.iter().find(|t| t.groom_name == groom.name)?;
+                if gt.frames.is_empty() || c.times.is_empty() {
+                    return None;
+                }
+                let last = c.times.len().min(gt.frames.len()) - 1;
+                let fi = c
+                    .times
+                    .partition_point(|&tk| tk <= t)
+                    .saturating_sub(1)
+                    .min(last);
+                Some((gt.num_strands, gt.frames[fi].clone()))
+            });
+            let (n_strands, flat_pts) = sampled_pts.unwrap_or_else(|| {
+                let flat: Vec<Vec3> = groom
+                    .guide_rest_cvs
+                    .iter()
+                    .flat_map(|s| s.iter().copied())
+                    .collect();
+                (groom.guide_rest_cvs.len(), flat)
+            });
+            let view_dir = cam.forward;
+            let mut verts = Vec::with_capacity(n_strands * cvs * 2);
+            let mut tris = Vec::with_capacity(n_strands * (cvs - 1) * 4);
+            for s in 0..n_strands {
+                let base_src = s * cvs;
+                if base_src + cvs > flat_pts.len() {
+                    break;
+                }
+                let v_base = verts.len() as u32;
+                for k in 0..cvs {
+                    let p = flat_pts[base_src + k];
+                    let tang = if k + 1 < cvs {
+                        (flat_pts[base_src + k + 1] - p).normalize_or_zero()
+                    } else {
+                        (p - flat_pts[base_src + k - 1]).normalize_or_zero()
+                    };
+                    let mut side = tang.cross(view_dir).normalize_or_zero();
+                    if side.length_sq() < 1e-6 {
+                        side = Vec3::Y;
+                    }
+                    let u = (k as f64) / ((cvs - 1) as f64);
+                    let hw = 0.5
+                        * (groom.width_root + (groom.width_tip - groom.width_root) * u)
+                            .max(0.0045);
+                    verts.push(p - side * hw);
+                    verts.push(p + side * hw);
+                }
+                for k in 0..(cvs - 1) {
+                    let i0 = v_base + (k * 2) as u32;
+                    let i1 = i0 + 1;
+                    let i2 = i0 + 2;
+                    let i3 = i0 + 3;
+                    tris.push([i0, i1, i3]);
+                    tris.push([i0, i3, i2]);
+                    tris.push([i0, i3, i1]);
+                    tris.push([i0, i2, i3]);
+                }
+            }
+            if !tris.is_empty() {
+                let mut gm = TriMesh::new(groom.name.clone(), verts, tris);
+                gm.material.base_color = groom.color;
+                gm.material.roughness = 0.65;
+                fb.draw_mesh(
+                    &gm,
+                    &Transform::IDENTITY,
+                    &cam,
+                    (rig.links.len() + rig.skinned_meshes.len() + rig.cloths.len() + gi + 1) as u16,
+                    false,
+                );
+            }
+        }
         // Rasterize active 3D weapon smear ribbons during combat strikes
         if let Some(c) = clip {
             for (si, sm) in c.smear_arcs.iter().enumerate() {

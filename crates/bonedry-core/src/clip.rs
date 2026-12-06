@@ -1,4 +1,4 @@
-use crate::cloth::ClothTrack3D;
+use crate::cloth::{ClothTrack3D, GroomTrack3D};
 use crate::gamedev::{
     AnimEvent, FacialTrack, HitboxWindow3D, RootMotionMode, SmearArc3D, StateMachineSpec,
 };
@@ -34,6 +34,15 @@ pub struct Clip {
     pub joint_tracks: Vec<JointTrack>,
     #[serde(default)]
     pub cloth_tracks: Vec<ClothTrack3D>,
+    /// Sampled per-frame guide-interpolated 3D groom curve CVs (`UsdGeomBasisCurves`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groom_tracks: Vec<GroomTrack3D>,
+    /// True when intentional stepped ("on-2s"/"on-3s") or hitstop holds were applied.
+    #[serde(default)]
+    pub is_stylized_stepped: bool,
+    /// Optional VFX motion-blur shutter sampling `(subframes, shutter_open, shutter_close)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutter: Option<(usize, f64, f64)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<AnimEvent>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -72,6 +81,9 @@ impl Clip {
             link_tracks: Vec::new(),
             joint_tracks: Vec::new(),
             cloth_tracks: Vec::new(),
+            groom_tracks: Vec::new(),
+            is_stylized_stepped: false,
+            shutter: None,
             events: Vec::new(),
             hitboxes: Vec::new(),
             smear_arcs: Vec::new(),
@@ -223,6 +235,16 @@ impl Clip {
         }
         for c in &rig.cloths {
             total = total.union(&c.aabb());
+        }
+        for g in &rig.grooms {
+            total = total.union(&g.aabb());
+        }
+        for gt in &self.groom_tracks {
+            for frame in &gt.frames {
+                for &p in frame {
+                    total = total.union(&Aabb::from_point(p));
+                }
+            }
         }
         if total.is_empty() {
             Aabb { min: Vec3::splat(-0.5), max: Vec3::splat(0.5) }

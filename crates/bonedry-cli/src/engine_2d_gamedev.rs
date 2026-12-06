@@ -15,9 +15,10 @@ use bonedry_core::{
 };
 use bonedry_lint::LintConfig;
 use bonedry_motion::{
-    apply_additive_layer_2d, apply_blink_cycle_2d, apply_foot_lock_2d, apply_lip_sync_2d,
-    apply_look_at_2d, apply_motion_polish_2d, apply_root_motion_2d, apply_two_hand_grip_2d,
-    compose_pair_scene_2d, generate_crouch_walk_2d, generate_dodge_roll_2d, generate_hit_react_2d,
+    apply_additive_layer_2d, apply_blink_cycle_2d, apply_foot_lock_2d, apply_hitstop_2d,
+    apply_jiggle_bone_2d, apply_lip_sync_2d, apply_look_at_2d, apply_motion_polish_2d,
+    apply_root_motion_2d, apply_stepped_2d, apply_two_hand_grip_2d, compose_pair_scene_2d,
+    generate_crouch_walk_2d, generate_dodge_roll_2d, generate_hit_react_2d,
     generate_idle_breathe_2d, generate_jump_arc_2d, generate_quadruped_gait_2d,
     generate_ragdoll_death_2d, generate_run_cycle_2d, generate_strafe_pack_2d,
     generate_swing_attack_2d, mirror_clip_2d, retarget_clip_3d_to_2d,
@@ -42,6 +43,7 @@ pub(crate) fn is_gamedev_2d_op(name: &str) -> bool {
             | "crouch_walk" | "strafe_pack" | "quadruped_gait" | "state_machine"
             | "foot_lock" | "polish_motion" | "ragdoll_death" | "pair_scene"
             | "blink_cycle" | "lip_sync"
+            | "stepped" | "hitstop" | "jiggle_bone"
     )
 }
 
@@ -1791,6 +1793,171 @@ pub(crate) fn eval_gamedev_call_2d(
                 .unwrap_or(12.0);
             if let Some(ref mut c) = clip {
                 apply_lip_sync_2d(c, text, at, cps);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "stepped" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("stepped() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let target_fps = get_pos_or_kw(&call.args, 0, "fps")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(12.0);
+            let keep_root_smooth = get_kw(&call.args, "keep_root_smooth")
+                .map(|v| v.as_bool())
+                .transpose()?
+                .unwrap_or(true);
+            if let Some(ref mut c) = clip {
+                apply_stepped_2d(&rig, c, target_fps, keep_root_smooth);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "hitstop" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("hitstop() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let at = get_pos_or_kw(&call.args, 0, "at")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(duration * 0.35);
+            let frames = get_kw(&call.args, "frames")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(3.0)
+                .max(1.0) as usize;
+            let shake = get_kw(&call.args, "shake")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.015)
+                * sc;
+            if let Some(ref mut c) = clip {
+                apply_hitstop_2d(c, at, frames, shake);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
+        "jiggle_bone" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("jiggle_bone() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let mut bones: Vec<String> = Vec::new();
+            if let Some(b) = get_pos_or_kw(&call.args, 0, "bone") {
+                if let Ok(s) = b.as_str() {
+                    bones.push(s.to_string());
+                } else if let Value::List(items) = b {
+                    for it in items {
+                        if let Ok(s) = it.as_str() {
+                            bones.push(s.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(Value::List(items)) = get_kw(&call.args, "bones") {
+                for it in items {
+                    if let Ok(s) = it.as_str() {
+                        bones.push(s.to_string());
+                    }
+                }
+            }
+            let stiffness = get_kw(&call.args, "stiffness")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(75.0);
+            let damping = get_kw(&call.args, "damping")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(5.5);
+            let amp = get_kw(&call.args, "amp")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.45);
+            let gravity = get_kw(&call.args, "gravity")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.0);
+            if let Some(ref mut c) = clip {
+                apply_jiggle_bone_2d(&rig, c, &bones, stiffness, damping, amp, gravity);
             }
             Ok(RuntimeVal::ClipBuilder2D {
                 rig,

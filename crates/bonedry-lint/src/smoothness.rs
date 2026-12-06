@@ -131,7 +131,7 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
                 0.0
             };
             let dv = (dv_raw - dv_floor).max(0.0);
-            if dv > cfg.loop_vel_tol_mps {
+            if !clip.is_stylized_stepped && dv > cfg.loop_vel_tol_mps {
                 report.push(LintIssue {
                     severity: LintSeverity::Warning,
                     code: "LOOP_SEAM_VEL".into(),
@@ -189,7 +189,7 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
                 0.0
             };
             let dw = (dw_raw - dw_floor).max(0.0);
-            if dw > cfg.loop_rot_vel_tol_radps {
+            if !clip.is_stylized_stepped && dw > cfg.loop_rot_vel_tol_radps {
                 report.push(LintIssue {
                     severity: LintSeverity::Warning,
                     code: "LOOP_SEAM_ROT".into(),
@@ -207,8 +207,8 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
         }
     }
 
-    // 2. Savitzky-Golay LDLJ jerk metric
-    if cfg.check_ldlj {
+    // 2. Savitzky-Golay LDLJ jerk metric (intentionally stepped/hitstop clips hold poses deliberately)
+    if cfg.check_ldlj && !clip.is_stylized_stepped {
         for tr in &clip.link_tracks {
             if let Some((ldlj, peak_jerk)) = compute_savitzky_golay_ldlj(&clip.times, &tr.positions)
             {

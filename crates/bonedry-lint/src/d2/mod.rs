@@ -143,7 +143,7 @@ fn check_smoothness_and_limits_2d(rig: &Rig2D, clip: &Clip2D, cfg: &LintConfig) 
             } else {
                 0.0
             };
-            if w_jump > cfg.loop_rot_vel_tol_radps + 2.0 * alpha_scale {
+            if !clip.is_stylized_stepped && w_jump > cfg.loop_rot_vel_tol_radps + 2.0 * alpha_scale {
                 rep.push(LintIssue {
                     severity: LintSeverity::Warning,
                     code: "LOOP_SEAM_ROT_2D".into(),
@@ -159,8 +159,8 @@ fn check_smoothness_and_limits_2d(rig: &Rig2D, clip: &Clip2D, cfg: &LintConfig) 
         }
     }
 
-    // 3. Peak jerk / LDLJ check (skip on forward-dynamics physics impacts where sharp collisions are physical)
-    if cfg.check_ldlj && !clip.is_physics_sim && n >= 5 {
+    // 3. Peak jerk / LDLJ check (skip on forward-dynamics physics impacts or intentional stepped/hitstop holds)
+    if cfg.check_ldlj && !clip.is_physics_sim && !clip.is_stylized_stepped && n >= 5 {
         let mut worst_ldlj: Option<f64> = None;
         for tr in &clip.link_tracks {
             let mut peak_v = 0.0f64;

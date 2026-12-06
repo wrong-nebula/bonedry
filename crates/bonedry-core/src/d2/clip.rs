@@ -44,6 +44,9 @@ pub struct Clip2D {
     pub looped: bool,
     #[serde(default)]
     pub is_physics_sim: bool,
+    /// True when intentional stepped ("on-2s"/"on-3s") or hitstop holds were applied.
+    #[serde(default)]
+    pub is_stylized_stepped: bool,
     pub declared_speed_mps: Option<f64>,
     pub times: Vec<f64>,
     pub link_tracks: Vec<LinkTrack2D>,
@@ -88,6 +91,7 @@ impl Clip2D {
             fps,
             looped,
             is_physics_sim: false,
+            is_stylized_stepped: false,
             declared_speed_mps: None,
             times,
             link_tracks: Vec::new(),

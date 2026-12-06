@@ -15,7 +15,9 @@ pub use addon::{
     LintIssue, LintReport, LintRuleAddon, LintSeverity, RigProfileAddon, SweptCollision,
 };
 pub use clip::{Clip, JointTrack, LinkTrack};
-pub use cloth::{ClothGarment3D, ClothMaterial, ClothPin3D, ClothTrack3D};
+pub use cloth::{
+    ClothGarment3D, ClothMaterial, ClothPin3D, ClothTrack3D, GroomCurves3D, GroomTrack3D,
+};
 pub use gamedev::{
     AnimEvent, EquippedProp2D, EquippedProp3D, FacialTrack, HitboxKind, HitboxWindow2D,
     HitboxWindow3D, RootMotionMode, SlotSwap2D, SmearArc2D, SmearArc3D, Socket2D, Socket3D,

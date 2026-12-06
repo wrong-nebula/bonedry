@@ -12,7 +12,9 @@ use bonedry_core::{
     PistonSpec, Quat, Rig2D, RigGraph, SceneDomain, SkinBinding, Socket3D, TendonSpec, Transform,
     TriMesh, TxStore, Vec3,
 };
-use bonedry_export::{import_glb_animated_bytes, import_glb_bytes, AddonRegistry};
+use bonedry_export::{
+    import_bvh_str, import_glb_animated_bytes, import_glb_bytes, AddonRegistry, BvhImportOptions,
+};
 use bonedry_lint::{lint_rig_and_clip, lint_rig_and_clip_2d, LintConfig};
 use bonedry_motion::{
     apply_secondary_chain, build_humanoid_balance_rig, extract_joint_state_from_clip,
@@ -25,8 +27,8 @@ use bonedry_motion::{
 };
 use bonedry_render::{render_balance_telemetry_sheet_png, render_rig_telemetry_sheet_png};
 use bonedry_solve::{
-    resolve_clip_collisions, simulate_cloth_3d, ClothSim3DConfig, CollisionResolveConfig,
-    SdlsConfig, XpbdConfig,
+    resolve_clip_collisions, simulate_cloth_3d, simulate_grooms_3d, ClothSim3DConfig,
+    CollisionResolveConfig, SdlsConfig, XpbdConfig,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -477,6 +479,9 @@ impl BoneDryEngine {
                 if let Some(ref mut c) = final_clip {
                     if !rig.cloths.is_empty() && c.cloth_tracks.is_empty() {
                         simulate_cloth_3d(&rig, c, &ClothSim3DConfig::default());
+                    }
+                    if !rig.grooms.is_empty() && c.groom_tracks.is_empty() {
+                        c.groom_tracks = simulate_grooms_3d(&rig, c, &ClothSim3DConfig::default());
                     }
                 }
                 RuntimeVal::ClipBuilder {
@@ -998,6 +1003,59 @@ impl BoneDryEngine {
                     looped,
                     actuates: Vec::new(),
                     clip: Some(chosen),
+                    lint_cfg: LintConfig::default(),
+                })
+            }
+            "load_bvh" => {
+                let path_s = get_pos_or_kw(&call.args, 0, "path")
+                    .ok_or("load_bvh() requires path=\"file.bvh\"")?
+                    .as_str()?;
+                let scale = get_kw(&call.args, "scale")
+                    .map(|v| v.as_f64())
+                    .transpose()?;
+                let up_s = get_kw(&call.args, "up")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("y");
+                let up_axis = up_s.chars().next().unwrap_or('y');
+                let normalize_names = get_kw(&call.args, "normalize_names")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(true);
+                let cname = get_kw(&call.args, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        Path::new(path_s)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("bvh_mocap")
+                            .to_string()
+                    });
+                let bytes = self.read_input_bytes(path_s, base_dir)?;
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|e| format!("BVH file '{path_s}' is not valid UTF-8: {e}"))?;
+                let (rig, clip) = import_bvh_str(
+                    text,
+                    &cname,
+                    BvhImportOptions {
+                        scale,
+                        up_axis,
+                        normalize_names,
+                    },
+                )?;
+                let dur = clip.duration;
+                let fps = clip.fps;
+                let looped = clip.looped;
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name: cname,
+                    duration: dur,
+                    fps,
+                    looped,
+                    actuates: Vec::new(),
+                    clip: Some(clip),
                     lint_cfg: LintConfig::default(),
                 })
             }

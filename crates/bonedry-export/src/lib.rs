@@ -1,8 +1,11 @@
+pub mod bvh_import;
 pub mod coords;
 pub mod d2;
 pub mod glb_export;
 pub mod glb_import;
 pub mod registry;
+
+pub use bvh_import::{import_bvh_str, BvhImportOptions};
 
 pub use coords::{gltf_to_z_up_quat, gltf_to_z_up_vec3, z_up_to_gltf_quat, z_up_to_gltf_vec3};
 pub use d2::{

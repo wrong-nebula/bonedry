@@ -3,19 +3,21 @@
 use crate::engine::{get_kw, get_pos_or_kw, BoneDryEngine, RuntimeVal};
 use bonedry_core::dsl::{CallExpr, Value};
 use bonedry_core::{
-    AnimEvent, Clip, ClothGarment3D, ClothMaterial, HitboxKind, HitboxWindow3D, RigGraph,
-    RootMotionMode, StateMachineSpec, StateNodeSpec, StateTransitionSpec, Vec3,
+    AnimEvent, Clip, ClothGarment3D, ClothMaterial, GroomCurves3D, HitboxKind, HitboxWindow3D,
+    RigGraph, RootMotionMode, StateMachineSpec, StateNodeSpec, StateTransitionSpec, Vec3,
 };
 use bonedry_lint::LintConfig;
 use bonedry_motion::{
-    apply_additive_layer_3d, apply_blink_cycle_3d, apply_foot_lock_3d, apply_lip_sync_3d,
-    apply_look_at_3d, apply_motion_polish_3d, apply_root_motion_3d, apply_two_hand_grip_3d,
-    compose_pair_scene_3d, generate_actuate, generate_crouch_walk_3d, generate_dodge_roll_3d,
-    generate_hit_react_3d, generate_idle_breathe_3d, generate_jump_arc_3d,
+    apply_additive_layer_3d, apply_blink_cycle_3d, apply_foot_lock_3d, apply_hitstop_3d,
+    apply_jiggle_bone_3d, apply_lip_sync_3d, apply_look_at_3d, apply_motion_polish_3d,
+    apply_root_motion_3d, apply_squash_stretch_3d, apply_stepped_3d, apply_two_hand_grip_3d,
+    clean_mocap_3d, compose_pair_scene_3d, generate_actuate, generate_crouch_walk_3d,
+    generate_dodge_roll_3d, generate_hit_react_3d, generate_idle_breathe_3d, generate_jump_arc_3d,
     generate_quadruped_gait_3d, generate_ragdoll_death_3d, generate_run_cycle_3d,
     generate_strafe_pack_3d, generate_swing_attack_3d, mirror_clip_3d, retarget_clip_3d,
+    CleanMocapConfig,
 };
-use bonedry_solve::{simulate_cloth_3d, ClothSim3DConfig, XpbdConfig};
+use bonedry_solve::{simulate_cloth_3d, simulate_grooms_3d, ClothSim3DConfig, XpbdConfig};
 use std::collections::HashMap;
 
 pub(crate) fn is_gamedev_3d_op(name: &str) -> bool {
@@ -51,6 +53,13 @@ pub(crate) fn is_gamedev_3d_op(name: &str) -> bool {
             | "pair_scene"
             | "blink_cycle"
             | "lip_sync"
+            | "clean_mocap"
+            | "stepped"
+            | "squash_stretch"
+            | "hitstop"
+            | "jiggle_bone"
+            | "groom_curves"
+            | "shutter"
     )
 }
 
@@ -399,7 +408,12 @@ impl BoneDryEngine {
                     cfg.collide_body = cb;
                 }
                 if let Some(ref mut c) = clip {
-                    simulate_cloth_3d(&rig, c, &cfg);
+                    if !rig.cloths.is_empty() {
+                        simulate_cloth_3d(&rig, c, &cfg);
+                    }
+                    if !rig.grooms.is_empty() {
+                        c.groom_tracks = simulate_grooms_3d(&rig, c, &cfg);
+                    }
                 }
                 Ok(RuntimeVal::ClipBuilder {
                     rig,
@@ -1516,6 +1530,378 @@ impl BoneDryEngine {
                     .unwrap_or(12.0);
                 if let Some(ref mut c) = clip {
                     apply_lip_sync_3d(c, text, at, cps);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "clean_mocap" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    mut looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("clean_mocap() must follow a 3D clip stage".into());
+                };
+                let mut cfg = CleanMocapConfig::default();
+                if let Some(d) = get_kw(&call.args, "denoise").map(|v| v.as_f64()).transpose()? {
+                    cfg.denoise_passes = (d.max(0.0) as usize).min(12);
+                }
+                if let Some(fl) = get_kw(&call.args, "foot_lock").map(|v| v.as_bool()).transpose()? {
+                    cfg.lock_feet = fl;
+                }
+                if let Some(ft) = get_kw(&call.args, "foot_thresh").map(|v| v.as_f64()).transpose()? {
+                    cfg.foot_thresh_m = ft.clamp(0.005, 0.20) * *units_scale;
+                }
+                if let Some(gz) = get_kw(&call.args, "ground_z").map(|v| v.as_f64()).transpose()? {
+                    cfg.ground_z = Some(gz * *units_scale);
+                }
+                if let Some(lb) = get_kw(&call.args, "loop_blend").map(|v| v.as_bool()).transpose()? {
+                    cfg.make_loop = lb;
+                }
+                if let Some(ref mut c) = clip {
+                    clean_mocap_3d(&rig, c, cfg);
+                    looped = c.looped;
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "stepped" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("stepped() must follow a 3D clip stage".into());
+                };
+                let target_fps = get_pos_or_kw(&call.args, 0, "fps")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(12.0);
+                let keep_root_smooth = get_kw(&call.args, "keep_root_smooth")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(true);
+                if let Some(ref mut c) = clip {
+                    apply_stepped_3d(&rig, c, target_fps, keep_root_smooth);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "squash_stretch" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("squash_stretch() must follow a 3D clip stage".into());
+                };
+                let amount = get_kw(&call.args, "amount")
+                    .or_else(|| get_pos_or_kw(&call.args, 0, "amount"))
+                    .and_then(|v| v.as_f64().ok())
+                    .unwrap_or(0.22);
+                let at = get_kw(&call.args, "at").map(|v| v.as_f64()).transpose()?;
+                let window = get_kw(&call.args, "window")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.22);
+                let bones: Vec<String> = match get_kw(&call.args, "bones") {
+                    Some(Value::List(items)) => items
+                        .iter()
+                        .filter_map(|v| v.as_str().ok().map(|s| s.to_string()))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if let Some(ref mut c) = clip {
+                    apply_squash_stretch_3d(&rig, c, &bones, amount, at, window);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "hitstop" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("hitstop() must follow a 3D clip stage".into());
+                };
+                let at = get_pos_or_kw(&call.args, 0, "at")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(duration * 0.35);
+                let frames = get_kw(&call.args, "frames")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(3.0)
+                    .max(1.0) as usize;
+                let shake = get_kw(&call.args, "shake")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.015)
+                    * *units_scale;
+                if let Some(ref mut c) = clip {
+                    apply_hitstop_3d(c, at, frames, shake);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "jiggle_bone" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("jiggle_bone() must follow a 3D clip stage".into());
+                };
+                let mut bones: Vec<String> = Vec::new();
+                if let Some(b) = get_pos_or_kw(&call.args, 0, "bone") {
+                    if let Ok(s) = b.as_str() {
+                        bones.push(s.to_string());
+                    } else if let Value::List(items) = b {
+                        for it in items {
+                            if let Ok(s) = it.as_str() {
+                                bones.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+                if let Some(Value::List(items)) = get_kw(&call.args, "bones") {
+                    for it in items {
+                        if let Ok(s) = it.as_str() {
+                            bones.push(s.to_string());
+                        }
+                    }
+                }
+                let stiffness = get_kw(&call.args, "stiffness")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(75.0);
+                let damping = get_kw(&call.args, "damping")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(5.5);
+                let amp = get_kw(&call.args, "amp")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.45);
+                let gravity = get_kw(&call.args, "gravity")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.0);
+                if let Some(ref mut c) = clip {
+                    apply_jiggle_bone_3d(&rig, c, &bones, stiffness, damping, amp, gravity);
+                }
+                Ok(RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    clip,
+                    lint_cfg: lc,
+                })
+            }
+
+            "groom_curves" => {
+                let RuntimeVal::Rig(mut rig) = input else {
+                    return Err("groom_curves() requires a 3D rig input".into());
+                };
+                let name = get_pos_or_kw(&call.args, 0, "name")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("hair_groom")
+                    .to_string();
+                let attach_name = get_kw(&call.args, "attach")
+                    .map(|v| v.as_str())
+                    .transpose()?
+                    .unwrap_or("head");
+                let attach_id = rig
+                    .link_id(attach_name)
+                    .or_else(|| rig.link_id("head"))
+                    .or_else(|| rig.link_id("chest"))
+                    .unwrap_or(rig.root);
+                let attach_tf = rig.links[attach_id.0].rest_world;
+                let default_scalp = rig.links[attach_id.0]
+                    .bone_tail_local
+                    .map(|tail| attach_tf.transform_point(tail * 0.55))
+                    .unwrap_or(attach_tf.pos + Vec3::new(0.0, 0.0, 0.08));
+                let sc = *units_scale;
+                let scalp = get_kw(&call.args, "at")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .map(|p| p * sc)
+                    .unwrap_or(default_scalp);
+                let scalp_r = get_kw(&call.args, "radius")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.09)
+                    * sc;
+                let length = get_kw(&call.args, "length")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.42)
+                    * sc;
+                let guides = get_kw(&call.args, "guides")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(8.0) as usize;
+                let strands = get_kw(&call.args, "strands")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(48.0) as usize;
+                let cvs = get_kw(&call.args, "cvs")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(6.0) as usize;
+                let clump = get_kw(&call.args, "clump")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.45);
+                let width_root = get_kw(&call.args, "width_root")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.008)
+                    * sc;
+                let width_tip = get_kw(&call.args, "width_tip")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.001)
+                    * sc;
+                let col_v = get_kw(&call.args, "color")
+                    .map(|v| v.as_vec3())
+                    .transpose()?
+                    .unwrap_or(Vec3::new(0.24, 0.16, 0.10));
+                rig.grooms.retain(|g| g.name != name);
+                rig.grooms.push(GroomCurves3D::make_groom_3d(
+                    name,
+                    attach_id,
+                    attach_tf,
+                    scalp,
+                    scalp_r,
+                    length,
+                    guides,
+                    strands,
+                    cvs,
+                    clump,
+                    width_root,
+                    width_tip,
+                    [col_v.x as f32, col_v.y as f32, col_v.z as f32, 1.0],
+                    ClothMaterial::hair(),
+                ));
+                Ok(RuntimeVal::Rig(rig))
+            }
+
+            "shutter" => {
+                let finalized = self.finalize_val(input);
+                let RuntimeVal::ClipBuilder {
+                    rig,
+                    name,
+                    duration,
+                    fps,
+                    looped,
+                    actuates,
+                    mut clip,
+                    lint_cfg: lc,
+                } = finalized
+                else {
+                    return Err("shutter() must follow a 3D clip stage".into());
+                };
+                let subframes = get_pos_or_kw(&call.args, 0, "subframes")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(3.0)
+                    .clamp(1.0, 9.0) as usize;
+                let open = get_kw(&call.args, "open")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(-0.25);
+                let close = get_kw(&call.args, "close")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.25);
+                if let Some(ref mut c) = clip {
+                    c.shutter = Some((subframes, open, close));
                 }
                 Ok(RuntimeVal::ClipBuilder {
                     rig,

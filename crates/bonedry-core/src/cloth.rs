@@ -392,3 +392,123 @@ pub struct ClothTrack3D {
     pub garment_name: String,
     pub frames: Vec<Vec<Vec3>>,
 }
+
+/// Guide-driven 3D hair/fur groom descriptor (`UsdGeomBasisCurves` export + zero-GPU preview).
+///
+/// Sparse XPBD guide strands (`num_guides`) are simulated physically and interpolated at bake/render
+/// time into dense clumped render strands (`num_strands`) with tapered root-to-tip widths.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroomCurves3D {
+    pub name: String,
+    pub attach_link: LinkId,
+    /// Guide roots in the attaching link's local frame.
+    pub guide_roots_local: Vec<Vec3>,
+    /// Rest-pose world-space CVs for each guide strand (`[guide_idx][cv_idx]`).
+    pub guide_rest_cvs: Vec<Vec<Vec3>>,
+    /// Number of CVs per strand (>= 4 for cubic Catmull-Rom `UsdGeomBasisCurves`).
+    pub cvs_per_strand: usize,
+    /// Total interpolated render strands generated from the simulated guides.
+    pub num_strands: usize,
+    /// Strand clump strength toward nearest guide (`0.0` = uniform spread, `1.0` = tight tip clump).
+    pub clump: f64,
+    /// Strand width at root in meters.
+    pub width_root: f64,
+    /// Strand width at tip in meters.
+    pub width_tip: f64,
+    pub color: [f32; 4],
+    pub material: ClothMaterial,
+}
+
+impl GroomCurves3D {
+    /// Generate a guide-driven 3D scalp/ponytail groom attached to `attach_link`.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_groom_3d(
+        name: impl Into<String>,
+        attach_link: LinkId,
+        attach_rest_world: Transform,
+        scalp_center_world: Vec3,
+        scalp_radius: f64,
+        length: f64,
+        num_guides: usize,
+        num_strands: usize,
+        cvs_per_strand: usize,
+        clump: f64,
+        width_root: f64,
+        width_tip: f64,
+        color: [f32; 4],
+        material: ClothMaterial,
+    ) -> Self {
+        let num_guides = num_guides.clamp(3, 32);
+        let num_strands = num_strands.clamp(num_guides, 512);
+        let cvs = cvs_per_strand.clamp(4, 16);
+        let inv_attach = attach_rest_world.inverse_rigid();
+
+        let mut guide_roots_local = Vec::with_capacity(num_guides);
+        let mut guide_rest_cvs = Vec::with_capacity(num_guides);
+
+        for g in 0..num_guides {
+            let frac = if num_guides > 1 {
+                (g as f64) / ((num_guides - 1) as f64)
+            } else {
+                0.5
+            };
+            // Fan guide roots across the back/crown arc of the head (-X back, +/-Y sides)
+            let az = -PI + (frac - 0.5) * 1.45;
+            let ring_r = scalp_radius * (0.65 + 0.35 * ((g % 2) as f64));
+            let root_w = Vec3::new(
+                scalp_center_world.x + ring_r * az.cos(),
+                scalp_center_world.y + ring_r * az.sin(),
+                scalp_center_world.z + scalp_radius * (0.45 - 0.25 * ((g % 2) as f64)),
+            );
+            guide_roots_local.push(inv_attach.transform_point(root_w));
+
+            let mut strand = Vec::with_capacity(cvs);
+            let out_dir = Vec3::new(az.cos(), az.sin(), 0.0).normalize_or_zero();
+            for k in 0..cvs {
+                let u = (k as f64) / ((cvs - 1) as f64);
+                // Natural arch off the skull followed by gravity drape
+                let outward = (0.04 + 0.14 * u + 0.05 * u * u) * length.max(0.15);
+                let drop = length * (u * u * 0.55 + u * 0.45);
+                let arch_z = 0.03 * (u * PI).sin();
+                strand.push(root_w + out_dir * outward + Vec3::new(0.0, 0.0, arch_z - drop));
+            }
+            guide_rest_cvs.push(strand);
+        }
+
+        Self {
+            name: name.into(),
+            attach_link,
+            guide_roots_local,
+            guide_rest_cvs,
+            cvs_per_strand: cvs,
+            num_strands,
+            clump: clump.clamp(0.0, 1.0),
+            width_root: width_root.max(0.0005),
+            width_tip: width_tip.max(0.0002),
+            color,
+            material,
+        }
+    }
+
+    #[must_use]
+    pub fn aabb(&self) -> Aabb {
+        let mut bb = Aabb::EMPTY;
+        for strand in &self.guide_rest_cvs {
+            for &p in strand {
+                bb = bb.union(&Aabb::from_point(p));
+            }
+        }
+        bb
+    }
+}
+
+/// Sampled per-frame world-space control vertices for a [`GroomCurves3D`] in a [`crate::Clip`].
+/// Each frame stores `num_strands * cvs_per_strand` flattened points (`strand * cvs_per_strand + cv`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroomTrack3D {
+    pub groom_name: String,
+    pub num_strands: usize,
+    pub cvs_per_strand: usize,
+    pub frames: Vec<Vec<Vec3>>,
+}
