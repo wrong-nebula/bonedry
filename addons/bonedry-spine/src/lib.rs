@@ -189,6 +189,46 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
         default_attachments.insert(slot_name, Value::Object(att_map));
     }
 
+    // 2D XPBD Cloth garments exported as Spine mesh attachments (with native `deform` timelines below)
+    let root_name_slots = rig.links[rig.root.0].name.clone();
+    let root_rest_inv = rig.links[rig.root.0].rest_world.inverse();
+    for cloth in &rig.cloths {
+        let slot_name = format!("slot_cloth_{}", cloth.name);
+        let slot_entry = json!({
+            "name": slot_name,
+            "bone": root_name_slots,
+            "color": rgba_hex_spine(cloth.color),
+            "attachment": cloth.name,
+        });
+        if cloth.z_order < 0 {
+            slots_json.insert(0, slot_entry);
+        } else {
+            slots_json.push(slot_entry);
+        }
+        let vertices: Vec<f64> = cloth
+            .rest_positions
+            .iter()
+            .flat_map(|&p| {
+                let lp = root_rest_inv.transform_point(p);
+                [(lp.x * ppu * 100.0).round() / 100.0, (lp.y * ppu * 100.0).round() / 100.0]
+            })
+            .collect();
+        let uvs: Vec<f32> = cloth.uvs.iter().flat_map(|uv| [uv[0], 1.0 - uv[1]]).collect();
+        let triangles: Vec<u32> = cloth.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect();
+        let mut att_map = Map::new();
+        att_map.insert(
+            cloth.name.clone(),
+            json!({
+                "type": "mesh",
+                "uvs": uvs,
+                "triangles": triangles,
+                "vertices": vertices,
+                "hull": cloth.outline_indices.len(),
+            }),
+        );
+        default_attachments.insert(slot_name, Value::Object(att_map));
+    }
+
     // 3. Synthesize dedicated Spine IK target bones (appended after skeleton bones so weighted mesh bone indices stay valid)
     let root_rest = rig.links[rig.root.0].rest_world;
     let root_name = rig.links[rig.root.0].name.clone();
@@ -334,6 +374,39 @@ pub fn emit_spine_json(rig: &Rig2D, clip: Option<&Clip2D>) -> Result<Vec<u8>, St
 
         let mut anim_obj = Map::new();
         anim_obj.insert("bones".into(), Value::Object(bones_anim));
+
+        // Native Spine 4.2 `deform` timelines for 2D XPBD cloth garments
+        if !rig.cloths.is_empty() && !c.cloth_tracks.is_empty() {
+            let mut slot_deforms = Map::new();
+            for cloth in &rig.cloths {
+                let Some(ct) = c.cloth_tracks.iter().find(|t| t.garment_name == cloth.name) else {
+                    continue;
+                };
+                let mut deform_keys = Vec::with_capacity(n);
+                for fi in 0..n.min(ct.frames.len()) {
+                    let t = c.times[fi];
+                    let r_tf = c.sample_link_pose(rig.root, t).unwrap_or(root_rest);
+                    let r_inv = r_tf.inverse();
+                    let mut deltas = Vec::with_capacity(cloth.rest_positions.len() * 2);
+                    for (&p_cur, &p_rest) in ct.frames[fi].iter().zip(cloth.rest_positions.iter()) {
+                        let cur_l = r_inv.transform_point(p_cur);
+                        let rest_l = root_rest_inv.transform_point(p_rest);
+                        let d = (cur_l - rest_l) * ppu;
+                        deltas.push((d.x * 100.0).round() / 100.0);
+                        deltas.push((d.y * 100.0).round() / 100.0);
+                    }
+                    deform_keys.push(json!({ "time": t, "vertices": deltas }));
+                }
+                let mut att_deform = Map::new();
+                att_deform.insert(cloth.name.clone(), json!({ "deform": deform_keys }));
+                slot_deforms.insert(format!("slot_cloth_{}", cloth.name), Value::Object(att_deform));
+            }
+            if !slot_deforms.is_empty() {
+                let mut skins_deform = Map::new();
+                skins_deform.insert("default".into(), Value::Object(slot_deforms));
+                anim_obj.insert("attachments".into(), Value::Object(skins_deform));
+            }
+        }
         if !c.draw_order_events.is_empty() {
             let base_slots: Vec<LinkId> = draw_order
                 .iter()

@@ -329,6 +329,33 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
             );
             track_idx += 1;
         }
+        // Animate 2D XPBD cloth Polygon2D vertex arrays per frame
+        for cloth in &rig.cloths {
+            let Some(ct) = c.cloth_tracks.iter().find(|t| t.garment_name == cloth.name) else {
+                continue;
+            };
+            let mut poly_vals = Vec::with_capacity(c.num_frames());
+            for fi in 0..c.num_frames().min(ct.frames.len()) {
+                let pts: String = ct.frames[fi]
+                    .iter()
+                    .map(|p| format!("{:.2}, {:.2}", p.x * ppu, -p.y * ppu))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                poly_vals.push(format!("PackedVector2Array({pts})"));
+            }
+            let _ = writeln!(out, "tracks/{track_idx}/type = \"value\"");
+            let _ = writeln!(
+                out,
+                "tracks/{track_idx}/path = NodePath(\"cloth_{}:polygon\")",
+                cloth.name
+            );
+            let _ = writeln!(
+                out,
+                "tracks/{track_idx}/keys = {{ \"times\": PackedFloat32Array({times_s}), \"values\": [{}] }}",
+                poly_vals.join(", ")
+            );
+            track_idx += 1;
+        }
         let _ = writeln!(out, "\n[sub_resource type=\"AnimationLibrary\" id=\"AnimationLibrary_1\"]");
         let _ = writeln!(out, "_data = {{ \"{}\": SubResource(\"Animation_1\") }}\n", c.name);
     }
@@ -438,6 +465,28 @@ pub fn emit_godot2d_tscn(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
         let _ = writeln!(out, "polygon = PackedVector2Array({poly_str})");
         let _ = writeln!(out, "polygons = [{tris_str}]");
         let _ = writeln!(out, "bones = [{}]\n", bone_entries.join(", "));
+    }
+
+    // Emit Godot 4 Polygon2D nodes for 2D XPBD cloth garments
+    for cloth in &rig.cloths {
+        let poly_str: String = cloth
+            .rest_positions
+            .iter()
+            .map(|p| format!("{:.2}, {:.2}", p.x * ppu, -p.y * ppu))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let tris_str: String = cloth
+            .triangles
+            .iter()
+            .map(|t| format!("PackedInt32Array({}, {}, {})", t[0], t[1], t[2]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let c = cloth.color;
+        let _ = writeln!(out, "[node name=\"cloth_{}\" type=\"Polygon2D\" parent=\".\"]", cloth.name);
+        let _ = writeln!(out, "z_index = {}", cloth.z_order);
+        let _ = writeln!(out, "color = Color({:.3}, {:.3}, {:.3}, {:.3})", c[0], c[1], c[2], c[3]);
+        let _ = writeln!(out, "polygon = PackedVector2Array({poly_str})");
+        let _ = writeln!(out, "polygons = [{tris_str}]\n");
     }
 
     if clip.is_some() {

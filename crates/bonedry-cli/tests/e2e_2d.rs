@@ -250,4 +250,50 @@ fn e2e_2d_improvements_svg_arcs_spine_godot_anim_svg_and_multi_ik() {
             assert_eq!(&t_arts[0].bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
         }
     }
+
+    // 4. Verify 3D + 2D XPBD cloth exports (.usda timeSamples, .glb morphs, .spine.json deform, .godot2d.tscn polygon, .anim.svg)
+    let code_2d_cloth = std::fs::read_to_string(example_dir.join("2d_biped_walk.bd")).unwrap();
+    let _ = eng
+        .eval_script(
+            &code_2d_cloth,
+            true,
+            &[
+                PathBuf::from("walk_cloth.spine.json"),
+                PathBuf::from("walk_cloth.godot2d.tscn"),
+                PathBuf::from("walk_cloth.anim.svg"),
+            ],
+            Some(&example_dir),
+        )
+        .expect("2D cloth walk export should pass strict");
+    let c2_arts = eng.take_captured_outputs();
+    let spine_2d = std::str::from_utf8(&c2_arts[0].bytes).unwrap();
+    assert!(spine_2d.contains("slot_cloth_cape") && spine_2d.contains("\"deform\""));
+    let godot_2d = std::str::from_utf8(&c2_arts[1].bytes).unwrap();
+    assert!(godot_2d.contains("cloth_cape") && godot_2d.contains("cloth_cape:polygon"));
+    let asvg_2d = std::str::from_utf8(&c2_arts[2].bytes).unwrap();
+    assert!(asvg_2d.contains("id=\"cloth_cape\"") && asvg_2d.contains("attributeName=\"points\""));
+
+    let code_3d_cloth = std::fs::read_to_string(example_dir.join("3d_biped_cloth_cape.bd")).unwrap();
+    let res_3d = eng
+        .eval_script(
+            &code_3d_cloth,
+            true,
+            &[
+                PathBuf::from("cloth3d.usda"),
+                PathBuf::from("cloth3d.glb"),
+                PathBuf::from("cloth3d.png"),
+            ],
+            Some(&example_dir),
+        )
+        .expect("3D cloth walk export should pass strict");
+    assert!(
+        res_3d.lint.as_ref().is_none_or(|l| !l.has_errors()),
+        "3d_biped_cloth_cape.bd expected zero strict errors, got {:?}",
+        res_3d.lint
+    );
+    let c3_arts = eng.take_captured_outputs();
+    let usda = std::str::from_utf8(&c3_arts[0].bytes).unwrap();
+    assert!(usda.contains("def Mesh \"cloth_cape\"") && usda.contains("points.timeSamples"));
+    assert_eq!(&c3_arts[1].bytes[..4], b"glTF");
+    assert_eq!(&c3_arts[2].bytes[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
 }

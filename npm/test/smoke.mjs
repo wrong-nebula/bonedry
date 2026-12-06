@@ -45,10 +45,11 @@ const res2d = await evalPipe(
     out: ["hero2d.png", "hero2d.spritesheet.png", "hero2d.svg", "hero2d.spine.json", "hero2d.godot2d.tscn"],
   }
 );
-assert.equal(res2d.result.links, 15);
+assert.equal(res2d.result.links, 13);
 assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.png" && a.bytes.length > 1000));
 assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.atlas.json"));
-assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.spine.json"));
+const spine2d = res2d.artifacts.find((a) => a.path === "hero2d.spine.json");
+assert.ok(spine2d && new TextDecoder().decode(spine2d.bytes).includes('"deform"'));
 assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.godot2d.tscn"));
 
 console.log(`bonedry-3d npm smoke test PASS (3D: ${artifacts.length} + 2D: ${res2d.artifacts.length} artifacts verified)`);

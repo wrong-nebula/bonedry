@@ -1,7 +1,8 @@
 //! Transparent RGBA 2D Spritesheet PNG + `.atlas.json` metadata exporter.
 
 use crate::d2::raster2d::{
-    compute_framing_aabb_2d, render_rig_frame_2d, Canvas2D, Frame2DRenderOpts, OrthoCamera2D,
+    compute_framing_aabb_2d, render_rig_frame_2d, sample_cloth_verts_2d, Canvas2D,
+    Frame2DRenderOpts, OrthoCamera2D,
 };
 use crate::png::encode_rgba_png;
 use bonedry_core::{Clip2D, Rig2D};
@@ -79,12 +80,14 @@ pub fn render_spritesheet_2d(
             None => rig.draw_order_links(),
         };
 
+        let cloth_verts = sample_cloth_verts_2d(rig, clip, t);
         let mut canvas = Canvas2D::new_transparent(rw, rh);
         render_rig_frame_2d(
             &mut canvas,
             &cam,
             rig,
             &poses,
+            &cloth_verts,
             &draw_order,
             &empty_red,
             &[],

@@ -82,6 +82,9 @@ pub fn render_contact_sheet_png(
             for sm in &rig.skinned_meshes {
                 bb = bb.union(&sm.mesh.aabb().transformed(&sm.rest_world));
             }
+            for cl in &rig.cloths {
+                bb = bb.union(&cl.aabb());
+            }
             if bb.is_empty() {
                 bonedry_core::Aabb { min: Vec3::splat(-0.5), max: Vec3::splat(0.5) }
             } else {
@@ -192,6 +195,28 @@ pub fn render_contact_sheet_png(
                 &Transform::IDENTITY,
                 &cam,
                 (rig.links.len() + si + 1) as u16,
+                false,
+            );
+        }
+        // Rasterize 3D XPBD cloth garments (double-sided so inner & outer folds catch studio light)
+        for (ci, cloth) in rig.cloths.iter().enumerate() {
+            let verts = clip
+                .and_then(|c| c.sample_cloth_positions(&cloth.name, t))
+                .unwrap_or_else(|| cloth.rest_positions.clone());
+            let mut tris = Vec::with_capacity(cloth.triangles.len() * 2);
+            for &tri in &cloth.triangles {
+                tris.push(tri);
+                tris.push([tri[0], tri[2], tri[1]]);
+            }
+            let mut cm = TriMesh::new(cloth.name.clone(), verts, tris);
+            cm.material.base_color = cloth.color;
+            cm.material.roughness = 0.82;
+            cm.material.metallic = 0.02;
+            fb.draw_mesh(
+                &cm,
+                &Transform::IDENTITY,
+                &cam,
+                (rig.links.len() + rig.skinned_meshes.len() + ci + 1) as u16,
                 false,
             );
         }

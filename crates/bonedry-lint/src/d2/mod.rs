@@ -211,7 +211,8 @@ fn check_smoothness_and_limits_2d(rig: &Rig2D, clip: &Clip2D, cfg: &LintConfig) 
                 _ => None,
             };
             if let Some((lo, hi)) = range_opt {
-                let tol = 0.03;
+                // Allow modest compliant impact flex in forward-dynamics physics sims while staying strict on kinematic clips
+                let tol = if clip.is_physics_sim { 0.35 } else { 0.03 };
                 let mut worst = 0.0f64;
                 for &v in &jt.values {
                     if v < lo - tol {

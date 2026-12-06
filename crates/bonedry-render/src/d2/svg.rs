@@ -1,6 +1,8 @@
 //! Crisp Scalable Vector Graphics (`.svg` contact sheet & `.anim.svg` animated browser preview).
 
-use crate::d2::raster2d::{collect_hits_at_time_2d, compute_framing_aabb_2d, OrthoCamera2D};
+use crate::d2::raster2d::{
+    collect_hits_at_time_2d, compute_framing_aabb_2d, sample_cloth_verts_2d, OrthoCamera2D,
+};
 use bonedry_bind::deform_skinned_mesh_2d;
 use bonedry_core::{Clip2D, LintReport, Rig2D, Vec2};
 use std::fmt::Write;
@@ -140,6 +142,36 @@ pub fn render_svg_contact_sheet_2d(
             );
         }
 
+        // Back-layer 2D cloth garments (z_order < 0) rendered behind body links
+        let cloth_verts = sample_cloth_verts_2d(rig, clip, t);
+        for (ci, cloth) in rig.cloths.iter().enumerate() {
+            if cloth.z_order >= 0 {
+                continue;
+            }
+            let verts = &cloth_verts[ci];
+            let (fill_hex, fill_a) = rgba_to_svg_hex(cloth.color);
+            let pts_str: String = cloth
+                .outline_indices
+                .iter()
+                .map(|&vi| {
+                    let (sx, sy) = cam.project(verts[vi]);
+                    format!("{sx:.2},{sy:.2}")
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let stroke_attr = if let Some((sc, sw)) = cloth.stroke {
+                let (sh, _) = rgba_to_svg_hex(sc);
+                let px_w = (sw * cam.scale_px_per_m).clamp(0.8, 3.0);
+                format!(r##"stroke="{sh}" stroke-width="{px_w:.2}""##)
+            } else {
+                r##"stroke="none""##.to_string()
+            };
+            let _ = writeln!(
+                out,
+                r##"<polygon points="{pts_str}" fill="{fill_hex}" fill-opacity="{fill_a:.2}" {stroke_attr}/>"##
+            );
+        }
+
         for &lid in &draw_order {
             let link = &rig.links[lid.0];
             let tf = &poses[lid.0];
@@ -205,6 +237,34 @@ pub fn render_svg_contact_sheet_2d(
                 }
             }
         }
+        // Front-layer 2D cloth garments (z_order >= 0) rendered in front of body links
+        for (ci, cloth) in rig.cloths.iter().enumerate() {
+            if cloth.z_order < 0 {
+                continue;
+            }
+            let verts = &cloth_verts[ci];
+            let (fill_hex, fill_a) = rgba_to_svg_hex(cloth.color);
+            let pts_str: String = cloth
+                .outline_indices
+                .iter()
+                .map(|&vi| {
+                    let (sx, sy) = cam.project(verts[vi]);
+                    format!("{sx:.2},{sy:.2}")
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let stroke_attr = if let Some((sc, sw)) = cloth.stroke {
+                let (sh, _) = rgba_to_svg_hex(sc);
+                let px_w = (sw * cam.scale_px_per_m).clamp(0.8, 3.0);
+                format!(r##"stroke="{sh}" stroke-width="{px_w:.2}""##)
+            } else {
+                r##"stroke="none""##.to_string()
+            };
+            let _ = writeln!(
+                out,
+                r##"<polygon points="{pts_str}" fill="{fill_hex}" fill-opacity="{fill_a:.2}" {stroke_attr}/>"##
+            );
+        }
 
         // Joint pins & collision X markers
         for j in &rig.joints {
@@ -262,6 +322,65 @@ pub fn render_animated_svg_2d(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
 
     let order = rig.draw_order_links();
     let sample_n = clip.map(|c| c.num_frames().min(61)).unwrap_or(1).max(1);
+
+    let emit_cloth_anim_svg = |out: &mut String, cloth: &bonedry_core::ClothGarment2D| {
+        let (fill_hex, fill_a) = rgba_to_svg_hex(cloth.color);
+        let stroke_attr = if let Some((sc, sw)) = cloth.stroke {
+            let (sh, _) = rgba_to_svg_hex(sc);
+            let px_w = (sw * cam.scale_px_per_m).clamp(0.8, 3.0);
+            format!(r##"stroke="{sh}" stroke-width="{px_w:.2}""##)
+        } else {
+            r##"stroke="none""##.to_string()
+        };
+        if let Some(c) = clip {
+            let mut vals = Vec::with_capacity(sample_n);
+            for k in 0..sample_n {
+                let t = c.duration * (k as f64) / ((sample_n - 1).max(1) as f64);
+                let verts = c
+                    .sample_cloth_positions(&cloth.name, t)
+                    .unwrap_or_else(|| cloth.rest_positions.clone());
+                let pts_str: String = cloth
+                    .outline_indices
+                    .iter()
+                    .map(|&vi| {
+                        let (sx, sy) = cam.project(verts[vi]);
+                        format!("{sx:.2},{sy:.2}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                vals.push(pts_str);
+            }
+            let init_pts = vals.first().map(String::as_str).unwrap_or("");
+            let _ = writeln!(
+                out,
+                r##"<polygon id="cloth_{}" points="{init_pts}" fill="{fill_hex}" fill-opacity="{fill_a:.2}" {stroke_attr}><animate attributeName="points" values="{}" dur="{dur:.3}s" repeatCount="{repeat}"/></polygon>"##,
+                cloth.name,
+                vals.join(";")
+            );
+        } else {
+            let pts_str: String = cloth
+                .outline_indices
+                .iter()
+                .map(|&vi| {
+                    let (sx, sy) = cam.project(cloth.rest_positions[vi]);
+                    format!("{sx:.2},{sy:.2}")
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let _ = writeln!(
+                out,
+                r##"<polygon id="cloth_{}" points="{pts_str}" fill="{fill_hex}" fill-opacity="{fill_a:.2}" {stroke_attr}/>"##,
+                cloth.name
+            );
+        }
+    };
+
+    // Emit back-layer 2D cloth garments (z_order < 0) behind character links
+    for cloth in &rig.cloths {
+        if cloth.z_order < 0 {
+            emit_cloth_anim_svg(&mut out, cloth);
+        }
+    }
 
     for &lid in &order {
         let link = &rig.links[lid.0];
@@ -406,6 +525,13 @@ pub fn render_animated_svg_2d(rig: &Rig2D, clip: Option<&Clip2D>) -> String {
                 );
             }
             let _ = writeln!(out, "</g>");
+        }
+    }
+
+    // Emit front-layer 2D cloth garments (z_order >= 0) in front of character links
+    for cloth in &rig.cloths {
+        if cloth.z_order >= 0 {
+            emit_cloth_anim_svg(&mut out, cloth);
         }
     }
 

@@ -105,6 +105,7 @@ fn rotational_conservative_advancement_catches_midframe_tunneling_collision() {
             },
         ],
         joint_tracks: Vec::new(),
+        cloth_tracks: Vec::new(),
         max_loop_residual_m: 0.0,
         peak_joint_torques: Vec::new(),
     };

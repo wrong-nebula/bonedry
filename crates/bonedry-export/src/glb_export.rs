@@ -404,6 +404,110 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         root_children.push(sm_node_idx);
     }
 
+    // Export 3D XPBD cloth garments as double-sided glTF meshes with morph-target vertex animation
+    let mut cloth_morph_tracks: Vec<(usize, usize, Vec<f32>)> = Vec::new(); // (node_idx, n_targets, weights_flat)
+    for cloth in &rig.cloths {
+        let rest_mesh = bonedry_core::TriMesh::new(
+            cloth.name.clone(),
+            cloth.rest_positions.clone(),
+            cloth.triangles.clone(),
+        );
+        let pos_data: Vec<[f32; 3]> = rest_mesh
+            .positions
+            .iter()
+            .map(|&p| z_up_to_gltf_vec3(p).to_f32_array())
+            .collect();
+        let nrm_data: Vec<[f32; 3]> = rest_mesh
+            .normals
+            .iter()
+            .map(|&n| z_up_to_gltf_vec3(n).normalize_or_zero().to_f32_array())
+            .collect();
+        let pos_acc = bin.push_vec3_f32(&pos_data, Some(34962), true);
+        let nrm_acc = bin.push_vec3_f32(&nrm_data, Some(34962), false);
+        let idx_acc = bin.push_indices_u32(&cloth.triangles);
+
+        let mat_idx = materials.len();
+        materials.push(json!({
+            "name": format!("{}_mat", cloth.name),
+            "doubleSided": true,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": cloth.color,
+                "metallicFactor": 0.02,
+                "roughnessFactor": 0.82
+            }
+        }));
+
+        let mut prim = json!({
+            "attributes": {
+                "POSITION": pos_acc,
+                "NORMAL": nrm_acc
+            },
+            "indices": idx_acc,
+            "material": mat_idx
+        });
+
+        let mut default_weights: Vec<f32> = Vec::new();
+        let mut morph_weights_anim: Option<(usize, Vec<f32>)> = None;
+        if let Some(c) = clip {
+            if let Some(ct) = c.cloth_tracks.iter().find(|t| t.garment_name == cloth.name) {
+                let nf = ct.frames.len();
+                if nf >= 2 {
+                    let k_targets = nf.min(8);
+                    let mut target_frame_idx = Vec::with_capacity(k_targets);
+                    for k in 0..k_targets {
+                        target_frame_idx.push((k * (nf - 1)) / (k_targets - 1));
+                    }
+                    let mut targets_json = Vec::with_capacity(k_targets);
+                    for &tfi in &target_frame_idx {
+                        let deltas: Vec<[f32; 3]> = ct.frames[tfi]
+                            .iter()
+                            .zip(cloth.rest_positions.iter())
+                            .map(|(&p, &p0)| z_up_to_gltf_vec3(p - p0).to_f32_array())
+                            .collect();
+                        let d_acc = bin.push_vec3_f32(&deltas, Some(34962), true);
+                        targets_json.push(json!({ "POSITION": d_acc }));
+                    }
+                    prim["targets"] = Value::Array(targets_json);
+                    default_weights = vec![0.0f32; k_targets];
+                    default_weights[0] = 1.0;
+
+                    // Piecewise-linear morph weights per clip frame
+                    let mut w_flat = Vec::with_capacity(nf * k_targets);
+                    for fi in 0..nf {
+                        let mut row = vec![0.0f32; k_targets];
+                        let s = (fi as f64) * ((k_targets - 1) as f64) / ((nf - 1) as f64);
+                        let i0 = (s.floor() as usize).min(k_targets - 2);
+                        let frac = (s - (i0 as f64)).clamp(0.0, 1.0) as f32;
+                        row[i0] = 1.0 - frac;
+                        row[i0 + 1] = frac;
+                        w_flat.extend_from_slice(&row);
+                    }
+                    morph_weights_anim = Some((k_targets, w_flat));
+                }
+            }
+        }
+
+        let mesh_idx = meshes.len();
+        let mut mesh_obj = json!({
+            "name": format!("cloth_{}", cloth.name),
+            "primitives": [prim]
+        });
+        if !default_weights.is_empty() {
+            mesh_obj["weights"] = json!(default_weights);
+        }
+        meshes.push(mesh_obj);
+
+        let c_node_idx = nodes.len();
+        nodes.push(json!({
+            "name": format!("cloth_{}", cloth.name),
+            "mesh": mesh_idx
+        }));
+        root_children.push(c_node_idx);
+        if let Some((k_targets, w_flat)) = morph_weights_anim {
+            cloth_morph_tracks.push((c_node_idx, k_targets, w_flat));
+        }
+    }
+
     nodes[0]["children"] = json!(root_children);
 
     // Optional baked animation clip (with automatic hemisphere continuity enforcement)
@@ -461,6 +565,20 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
                 channels.push(json!({
                     "sampler": s_r,
                     "target": { "node": node_i, "path": "rotation" }
+                }));
+            }
+
+            for (c_node_idx, _k_targets, w_flat) in &cloth_morph_tracks {
+                let w_acc = bin.push_f32_scalars(w_flat, false);
+                let s_w = samplers.len();
+                samplers.push(json!({
+                    "input": time_acc,
+                    "interpolation": "LINEAR",
+                    "output": w_acc
+                }));
+                channels.push(json!({
+                    "sampler": s_w,
+                    "target": { "node": *c_node_idx, "path": "weights" }
                 }));
             }
 

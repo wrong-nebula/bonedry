@@ -245,6 +245,18 @@ pub struct Frame2DRenderOpts {
     pub ssaa: usize,
 }
 
+/// Sample world-space 2D cloth vertex arrays for every garment in `rig` at time `t`.
+#[must_use]
+pub fn sample_cloth_verts_2d(rig: &Rig2D, clip: Option<&Clip2D>, t: f64) -> Vec<Vec<Vec2>> {
+    rig.cloths
+        .iter()
+        .map(|c| {
+            clip.and_then(|cl| cl.sample_cloth_positions(&c.name, t))
+                .unwrap_or_else(|| c.rest_positions.clone())
+        })
+        .collect()
+}
+
 /// Render a single pose of `rig` onto `canvas` in strict painter's `z_order`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_rig_frame_2d(
@@ -252,6 +264,7 @@ pub fn render_rig_frame_2d(
     cam: &OrthoCamera2D,
     rig: &Rig2D,
     poses: &[Transform2D],
+    cloth_verts: &[Vec<Vec2>],
     draw_order: &[LinkId],
     red_links: &HashSet<LinkId>,
     hit_points: &[Vec2],
@@ -297,10 +310,11 @@ pub fn render_rig_frame_2d(
         }
     }
 
-    // 2. Collect drawables (links + skinned meshes) sorted by painter's z_order
+    // 2. Collect drawables (links + skinned meshes + 2D cloth garments) sorted by painter's z_order
     enum DrawItem {
         Link(LinkId),
         Skinned(usize),
+        Cloth(usize),
     }
     let mut items: Vec<(i32, usize, DrawItem)> = Vec::new();
     for (ord_idx, &lid) in draw_order.iter().enumerate() {
@@ -308,6 +322,13 @@ pub fn render_rig_frame_2d(
     }
     for (si, sm) in rig.skinned_meshes.iter().enumerate() {
         items.push((sm.z_order, draw_order.len() + si, DrawItem::Skinned(si)));
+    }
+    for (ci, cl) in rig.cloths.iter().enumerate() {
+        items.push((
+            cl.z_order,
+            draw_order.len() + rig.skinned_meshes.len() + ci,
+            DrawItem::Cloth(ci),
+        ));
     }
     items.sort_by_key(|&(z, ord, _)| (z, ord));
 
@@ -416,6 +437,38 @@ pub fn render_rig_frame_2d(
                         if !edge_set.contains(&(v, u)) {
                             canvas.draw_segment(screen_pts[u as usize], screen_pts[v as usize], sr, scol);
                         }
+                    }
+                }
+            }
+            DrawItem::Cloth(ci) => {
+                let cloth = &rig.cloths[ci];
+                let verts = cloth_verts
+                    .get(ci)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&cloth.rest_positions);
+                let screen_pts: Vec<(f64, f64)> = verts.iter().map(|&p| cam.project(p)).collect();
+                for &[i0, i1, i2] in &cloth.triangles {
+                    let (a, b, c) = (i0 as usize, i1 as usize, i2 as usize);
+                    // Subtle fold/hem shading based on UV & triangle slope so cloth reads richly layered
+                    let u_avg = (cloth.uvs[a][0] + cloth.uvs[b][0] + cloth.uvs[c][0]) / 3.0;
+                    let v_avg = (cloth.uvs[a][1] + cloth.uvs[b][1] + cloth.uvs[c][1]) / 3.0;
+                    let shade = (0.86 + 0.18 * (1.0 - u_avg) - 0.10 * v_avg).clamp(0.72, 1.08);
+                    let col = color_f32_to_u8([
+                        (cloth.color[0] * shade).min(1.0),
+                        (cloth.color[1] * shade).min(1.0),
+                        (cloth.color[2] * shade).min(1.0),
+                        cloth.color[3],
+                    ]);
+                    canvas.fill_triangle(screen_pts[a], screen_pts[b], screen_pts[c], col);
+                }
+                if let Some((stroke_rgba, stroke_w)) = cloth.stroke {
+                    let scol = color_f32_to_u8(stroke_rgba);
+                    let sr = (stroke_w * cam.scale_px_per_m * 0.5).clamp(0.6 * ss, 2.8 * ss);
+                    let n_o = cloth.outline_indices.len();
+                    for k in 0..n_o {
+                        let a = screen_pts[cloth.outline_indices[k]];
+                        let b = screen_pts[cloth.outline_indices[(k + 1) % n_o]];
+                        canvas.draw_segment(a, b, sr, scol);
                     }
                 }
             }

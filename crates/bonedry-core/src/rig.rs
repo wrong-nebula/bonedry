@@ -1,3 +1,4 @@
+use crate::cloth::ClothGarment3D;
 use crate::math::{Mat3, Quat, Transform, Vec3};
 use crate::mesh::TriMesh;
 use serde::{Deserialize, Serialize};
@@ -238,6 +239,9 @@ pub struct RigGraph {
     pub contact_excludes: Vec<(LinkId, LinkId)>,
     /// Milestone 2 organic skinned meshes bound to `links` bones.
     pub skinned_meshes: Vec<SkinnedMesh>,
+    /// 3D XPBD cloth garments attached to rig links.
+    #[serde(default)]
+    pub cloths: Vec<ClothGarment3D>,
 }
 
 impl RigGraph {
@@ -253,6 +257,7 @@ impl RigGraph {
             actuators: Vec::new(),
             contact_excludes: Vec::new(),
             skinned_meshes: Vec::new(),
+            cloths: Vec::new(),
         }
     }
 

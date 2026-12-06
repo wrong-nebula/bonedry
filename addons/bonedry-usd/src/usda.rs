@@ -538,6 +538,50 @@ pub fn emit_usda(rig: &RigGraph, clip: Option<&Clip>, opts: &UsdExportOptions) -
         let _ = writeln!(out, "    }}");
     }
 
+    // Export 3D XPBD cloth garments as double-sided UsdGeomMesh with time-sampled points
+    for cloth in &rig.cloths {
+        let cname = usd_token(&cloth.name);
+        let counts: Vec<&str> = cloth.triangles.iter().map(|_| "3").collect();
+        let indices: Vec<String> = cloth
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0].to_string(), t[1].to_string(), t[2].to_string()])
+            .collect();
+        let _ = writeln!(out, "    def Mesh \"cloth_{cname}\" {{");
+        let _ = writeln!(out, "        uniform bool doubleSided = 1");
+        let _ = writeln!(out, "        int[] faceVertexCounts = [{}]", counts.join(", "));
+        let _ = writeln!(out, "        int[] faceVertexIndices = [{}]", indices.join(", "));
+        let _ = writeln!(
+            out,
+            "        color3f[] primvars:displayColor = [({:.4}, {:.4}, {:.4})]",
+            cloth.color[0], cloth.color[1], cloth.color[2]
+        );
+        if let Some(track) = clip.and_then(|c| {
+            c.cloth_tracks
+                .iter()
+                .find(|ct| ct.garment_name == cloth.name)
+        }) {
+            let mut samples = Vec::with_capacity(track.frames.len());
+            for (fi, frame) in track.frames.iter().enumerate() {
+                let pts: Vec<String> = frame.iter().map(|&p| fmt_vec3(p * sc)).collect();
+                samples.push(format!("            {fi}: [{}],", pts.join(", ")));
+            }
+            let _ = writeln!(
+                out,
+                "        point3f[] points.timeSamples = {{\n{}\n        }}",
+                samples.join("\n")
+            );
+        } else {
+            let pts: Vec<String> = cloth
+                .rest_positions
+                .iter()
+                .map(|&p| fmt_vec3(p * sc))
+                .collect();
+            let _ = writeln!(out, "        point3f[] points = [{}]", pts.join(", "));
+        }
+        let _ = writeln!(out, "    }}");
+    }
+
     let _ = writeln!(out, "}}");
     out
 }

@@ -1,3 +1,4 @@
+use crate::cloth::ClothTrack3D;
 use crate::math::{Aabb, Quat, Transform, Vec3};
 use crate::rig::{JointId, LinkId, RigGraph};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,8 @@ pub struct Clip {
     pub times: Vec<f64>,
     pub link_tracks: Vec<LinkTrack>,
     pub joint_tracks: Vec<JointTrack>,
+    #[serde(default)]
+    pub cloth_tracks: Vec<ClothTrack3D>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
 }
@@ -48,6 +51,7 @@ impl Clip {
             times,
             link_tracks: Vec::new(),
             joint_tracks: Vec::new(),
+            cloth_tracks: Vec::new(),
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         }
@@ -103,6 +107,43 @@ impl Clip {
             .collect()
     }
 
+    /// Sample linearly interpolated 3D cloth vertex positions for `garment_name` at time `t`.
+    pub fn sample_cloth_positions(&self, garment_name: &str, t: f64) -> Option<Vec<Vec3>> {
+        let ct = self
+            .cloth_tracks
+            .iter()
+            .find(|c| c.garment_name == garment_name)?;
+        if self.times.is_empty() || ct.frames.is_empty() {
+            return None;
+        }
+        if t <= self.times[0] || ct.frames.len() == 1 {
+            return Some(ct.frames[0].clone());
+        }
+        let last = self.times.len().min(ct.frames.len()) - 1;
+        if t >= self.times[last] {
+            return Some(ct.frames[last].clone());
+        }
+        let idx = self
+            .times
+            .partition_point(|&tk| tk <= t)
+            .saturating_sub(1)
+            .min(last - 1);
+        let t0 = self.times[idx];
+        let t1 = self.times[idx + 1];
+        let alpha = if (t1 - t0).abs() > 1e-12 {
+            ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Some(
+            ct.frames[idx]
+                .iter()
+                .zip(ct.frames[idx + 1].iter())
+                .map(|(&a, &b)| a.lerp(b, alpha))
+                .collect(),
+        )
+    }
+
     pub fn swept_world_aabb(&self, rig: &RigGraph) -> Aabb {
         let mut total = Aabb::EMPTY;
         for link in &rig.links {
@@ -135,6 +176,16 @@ impl Clip {
                     total = total.union(&Aabb { min: mesh_bb.min + shift, max: mesh_bb.max + shift });
                 }
             }
+        }
+        for ct in &self.cloth_tracks {
+            for frame in &ct.frames {
+                for &p in frame {
+                    total = total.union(&Aabb::from_point(p));
+                }
+            }
+        }
+        for c in &rig.cloths {
+            total = total.union(&c.aabb());
         }
         if total.is_empty() {
             Aabb { min: Vec3::splat(-0.5), max: Vec3::splat(0.5) }

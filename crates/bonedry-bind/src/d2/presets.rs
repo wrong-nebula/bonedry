@@ -191,26 +191,22 @@ pub fn build_biped_2d(name: impl Into<String>, style: &str) -> Rig2D {
     );
     attach_capsule_visual(&mut rig, forearm_r, 0.034, col_front, 65.0);
 
-    // Flowing secondary cape chain draped naturally behind shoulders
-    let cape_1 = rig.add_bone_world(
-        "cape_1",
-        Some(torso),
-        Vec2::new(-0.07, 1.34),
-        Vec2::new(-0.19, 1.04),
+    // Genuine flared 2D XPBD cloth cloak pinned behind the shoulders (replaces skinny stick chain)
+    let cape = bonedry_core::ClothGarment2D::make_cape_2d(
+        "cape",
+        torso,
+        rig.links[torso.0].rest_world,
+        Vec2::new(-0.04, 1.35),
+        0.08,
+        0.30,
+        0.72,
+        4,
+        7,
         -5,
-        Some("cape".into()),
+        [col_cape[0], col_cape[1], col_cape[2], 1.0],
+        bonedry_core::ClothMaterial::cape(),
     );
-    attach_capsule_visual(&mut rig, cape_1, 0.036, col_cape, 30.0);
-
-    let cape_2 = rig.add_bone_world(
-        "cape_2",
-        Some(cape_1),
-        Vec2::new(-0.19, 1.04),
-        Vec2::new(-0.31, 0.72),
-        -5,
-        Some("cape".into()),
-    );
-    attach_capsule_visual(&mut rig, cape_2, 0.032, col_cape, 25.0);
+    rig.cloths.push(cape);
 
     // Declarative 2-bone IK constraints for legs (hip->foot points -Y, so CCW bend=+1 bends knees forward +X!)
     rig.ik_constraints.push(IkConstraint2D {
@@ -258,6 +254,11 @@ pub fn build_ragdoll_2d(name: impl Into<String>) -> Rig2D {
         link.is_static = false;
         link.restitution = 0.25;
         link.friction = 0.65;
+    }
+    for cloth in &mut rig.cloths {
+        for p in &mut cloth.rest_positions {
+            *p += lift;
+        }
     }
     for j in &mut rig.joints {
         let cname = rig.links[j.child.0].name.as_str();

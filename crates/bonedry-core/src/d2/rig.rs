@@ -1,3 +1,4 @@
+use crate::d2::cloth::ClothGarment2D;
 use crate::d2::math::{angle_diff, Rot2, Transform2D, Vec2};
 use crate::d2::shape::{Mesh2D, Shape2D};
 use crate::rig::{JointId, LinkId};
@@ -255,6 +256,9 @@ pub struct Rig2D {
     pub transform_constraints: Vec<TransformConstraint2D>,
     pub contact_excludes: Vec<(LinkId, LinkId)>,
     pub skinned_meshes: Vec<SkinnedMesh2D>,
+    /// 2D XPBD cloth garments (flared capes, skirts, scarves, banners) attached to rig links.
+    #[serde(default)]
+    pub cloths: Vec<ClothGarment2D>,
 }
 
 impl Rig2D {
@@ -276,6 +280,7 @@ impl Rig2D {
             transform_constraints: Vec::new(),
             contact_excludes: Vec::new(),
             skinned_meshes: Vec::new(),
+            cloths: Vec::new(),
         }
     }
 

@@ -1,6 +1,7 @@
 //! 2D Kinematics, Physics & IK Solvers: `SE(2)` FK, SAT/Manifold Collisions, Müller (2020)
 //! Rigid-Body XPBD, Analytic Soft/Stretchy 2-Bone IK, Planar FABRIK, SDLS Jacobian IK, and Path IK.
 
+pub mod cloth2d;
 pub mod collision;
 pub mod fabrik;
 pub mod fk;
@@ -8,6 +9,8 @@ pub mod ik_2bone;
 pub mod ik_sdls;
 pub mod path_ik;
 pub mod xpbd;
+
+pub use cloth2d::{simulate_cloth_2d, ClothSim2DConfig};
 
 pub use collision::{
     link_pair_distance_2d, resolve_clip_collisions_2d, shape_pair_distance_2d, ColliderSet2D,

@@ -1,3 +1,4 @@
+use crate::d2::cloth::ClothTrack2D;
 use crate::d2::math::{Aabb2, Rot2, Transform2D, Vec2};
 use crate::d2::rig::Rig2D;
 use crate::rig::{JointId, LinkId};
@@ -43,6 +44,8 @@ pub struct Clip2D {
     pub times: Vec<f64>,
     pub link_tracks: Vec<LinkTrack2D>,
     pub joint_tracks: Vec<JointTrack2D>,
+    #[serde(default)]
+    pub cloth_tracks: Vec<ClothTrack2D>,
     pub draw_order_events: Vec<DrawOrderEvent2D>,
     pub max_loop_residual_m: f64,
     pub peak_joint_torques: Vec<(String, f64)>,
@@ -66,6 +69,7 @@ impl Clip2D {
             times,
             link_tracks: Vec::new(),
             joint_tracks: Vec::new(),
+            cloth_tracks: Vec::new(),
             draw_order_events: Vec::new(),
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
@@ -129,6 +133,44 @@ impl Clip2D {
             .collect()
     }
 
+    /// Sample linearly interpolated 2D cloth vertex positions for `garment_name` at time `t`.
+    #[must_use]
+    pub fn sample_cloth_positions(&self, garment_name: &str, t: f64) -> Option<Vec<Vec2>> {
+        let ct = self
+            .cloth_tracks
+            .iter()
+            .find(|c| c.garment_name == garment_name)?;
+        if self.times.is_empty() || ct.frames.is_empty() {
+            return None;
+        }
+        if t <= self.times[0] || ct.frames.len() == 1 {
+            return Some(ct.frames[0].clone());
+        }
+        let last = self.times.len().min(ct.frames.len()) - 1;
+        if t >= self.times[last] {
+            return Some(ct.frames[last].clone());
+        }
+        let idx = self
+            .times
+            .partition_point(|&tk| tk <= t)
+            .saturating_sub(1)
+            .min(last - 1);
+        let t0 = self.times[idx];
+        let t1 = self.times[idx + 1];
+        let alpha = if (t1 - t0).abs() > 1e-12 {
+            ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Some(
+            ct.frames[idx]
+                .iter()
+                .zip(ct.frames[idx + 1].iter())
+                .map(|(&a, &b)| a.lerp(b, alpha))
+                .collect(),
+        )
+    }
+
     /// Active draw order at time `t` (falls back to rig static `z_order`).
     #[must_use]
     pub fn draw_order_at(&self, rig: &Rig2D, t: f64) -> Vec<LinkId> {
@@ -188,6 +230,16 @@ impl Clip2D {
                     });
                 }
             }
+        }
+        for ct in &self.cloth_tracks {
+            for frame in &ct.frames {
+                for &p in frame {
+                    total = total.union(&Aabb2::from_point(p));
+                }
+            }
+        }
+        for c in &rig.cloths {
+            total = total.union(&c.aabb());
         }
         if total.is_empty() {
             Aabb2 { min: Vec2::splat(-0.5), max: Vec2::splat(0.5) }

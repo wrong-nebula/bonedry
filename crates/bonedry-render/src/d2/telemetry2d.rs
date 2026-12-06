@@ -8,8 +8,8 @@
 //!   3. End-Effector Speed `||v_ee(t)||` + Lint/Duration/Peak Telemetry Summary
 
 use crate::d2::raster2d::{
-    collect_hits_at_time_2d, compute_framing_aabb_2d, render_rig_frame_2d, Canvas2D,
-    Frame2DRenderOpts, OrthoCamera2D,
+    collect_hits_at_time_2d, compute_framing_aabb_2d, render_rig_frame_2d, sample_cloth_verts_2d,
+    Canvas2D, Frame2DRenderOpts, OrthoCamera2D,
 };
 use crate::png::encode_rgb_png;
 use bonedry_core::d2::angle_diff;
@@ -192,12 +192,14 @@ pub fn render_telemetry_sheet_2d_png(
         };
         let (red_links, hit_points) = collect_hits_at_time_2d(lint, t, half_bin, false);
 
+        let cloth_verts = sample_cloth_verts_2d(rig, clip, t);
         let mut canvas = Canvas2D::new_studio(tw * ss, th * ss, true);
         render_rig_frame_2d(
             &mut canvas,
             &cam,
             rig,
             &poses,
+            &cloth_verts,
             &draw_order,
             &red_links,
             &hit_points,

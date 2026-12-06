@@ -9,9 +9,9 @@ use bonedry_bind::{
 use bonedry_core::d2::{parse_svg_str, SvgImportOptions};
 use bonedry_core::dsl::{CallExpr, Value};
 use bonedry_core::{
-    Clip2D, DeformMode2D, DrawOrderEvent2D, EqualityConstraint2D, ExportArtifact, ExportContext2D,
-    IkConstraint2D, IkSolver2DKind, JointKind2D, LinkId, Mesh2D, PathConstraint2D, PathSpacing2D,
-    Rig2D, Shape2D, Transform2D, TransformConstraint2D, Vec2,
+    Clip2D, ClothGarment2D, ClothMaterial, DeformMode2D, DrawOrderEvent2D, EqualityConstraint2D,
+    ExportArtifact, ExportContext2D, IkConstraint2D, IkSolver2DKind, JointKind2D, LinkId, Mesh2D,
+    PathConstraint2D, PathSpacing2D, Rig2D, Shape2D, Transform2D, TransformConstraint2D, Vec2,
 };
 use bonedry_export::{extrude_clip_2d_to_3d, extrude_rig_2d_to_3d, project_rig_3d_to_2d};
 use bonedry_lint::{lint_rig_and_clip_2d, LintConfig};
@@ -23,7 +23,8 @@ use bonedry_motion::{
     PolicyMlp, WalkCycle2DConfig,
 };
 use bonedry_solve::{
-    resolve_clip_collisions_2d, CollisionResolveConfig2D, JointDrive2D, XpbdConfig2D,
+    resolve_clip_collisions_2d, simulate_cloth_2d, ClothSim2DConfig, CollisionResolveConfig2D,
+    JointDrive2D, XpbdConfig2D,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -158,6 +159,9 @@ pub(crate) fn finalize_clip_builder_2d(val: RuntimeVal) -> RuntimeVal {
                     && (!actuates.is_empty() || !ik_tracks.is_empty())
                 {
                     apply_keyframes_2d(&rig, c, &keyframes, &draw_orders);
+                }
+                if !rig.cloths.is_empty() && c.cloth_tracks.is_empty() {
+                    simulate_cloth_2d(&rig, c, &ClothSim2DConfig::default());
                 }
             }
             RuntimeVal::ClipBuilder2D {
@@ -1552,6 +1556,228 @@ pub(crate) fn eval_call_2d(
             })
         }
 
+        "cloth_cape" | "cloth_cape_2d" => {
+            let mut rig = expect_rig_2d(input, &call.name)?;
+            let name = get_pos_or_kw(&call.args, 0, "name")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("cape")
+                .to_string();
+            let attach_name = get_kw(&call.args, "attach")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("torso");
+            let attach_id = rig
+                .link_id(attach_name)
+                .or_else(|| rig.link_id("chest"))
+                .unwrap_or(rig.root);
+            let attach_tf = rig.links[attach_id.0].rest_world;
+            let default_collar = rig.links[attach_id.0]
+                .bone_length
+                .map(|len| attach_tf.transform_point(Vec2::new(len * 0.85, 0.0)))
+                .unwrap_or(attach_tf.pos);
+            let collar = get_kw(&call.args, "at")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .map(|p| p * sc)
+                .unwrap_or(default_collar);
+            let width_top = get_kw(&call.args, "width_top")
+                .or_else(|| get_kw(&call.args, "width"))
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.08)
+                * sc;
+            let width_bottom = get_kw(&call.args, "width_bottom")
+                .or_else(|| get_kw(&call.args, "flare"))
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(width_top * 3.5)
+                * sc;
+            let length = get_kw(&call.args, "length")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(0.72)
+                * sc;
+            let cols = get_kw(&call.args, "cols")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(4.0) as usize;
+            let rows = get_kw(&call.args, "rows")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(7.0) as usize;
+            let z_order = get_kw(&call.args, "z_order")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(-5.0) as i32;
+            let col_rgb = parse_color_rgb(get_kw(&call.args, "color"))?.unwrap_or([0.76, 0.18, 0.20]);
+            let mat_name = get_kw(&call.args, "material")
+                .or_else(|| get_kw(&call.args, "preset"))
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("cape");
+            let mut mat = ClothMaterial::from_preset(mat_name);
+            if let Some(d) = get_kw(&call.args, "drag").map(|v| v.as_f64()).transpose()? {
+                mat.drag = d.max(0.0);
+            }
+            if let Some(b) = get_kw(&call.args, "bend").map(|v| v.as_f64()).transpose()? {
+                mat.bend_compliance = b.max(1e-4);
+            }
+            // Replace any existing garment with the same name
+            rig.cloths.retain(|c| c.name != name);
+            rig.cloths.push(ClothGarment2D::make_cape_2d(
+                name,
+                attach_id,
+                attach_tf,
+                collar,
+                width_top,
+                width_bottom,
+                length,
+                cols,
+                rows,
+                z_order,
+                [col_rgb[0], col_rgb[1], col_rgb[2], 1.0],
+                mat,
+            ));
+            Ok(RuntimeVal::Rig2D(rig))
+        }
+
+        "cloth_skirt" | "cloth_skirt_2d" | "cloth_panel" | "cloth_panel_2d" => {
+            let mut rig = expect_rig_2d(input, &call.name)?;
+            let is_panel = call.name.starts_with("cloth_panel");
+            let name = get_pos_or_kw(&call.args, 0, "name")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or(if is_panel { "banner" } else { "skirt" })
+                .to_string();
+            let attach_name = get_kw(&call.args, "attach")
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or(if is_panel { &rig.links[rig.root.0].name } else { "pelvis" })
+                .to_string();
+            let attach_id = rig.link_id(&attach_name).unwrap_or(rig.root);
+            let attach_tf = rig.links[attach_id.0].rest_world;
+            let at = get_kw(&call.args, "at")
+                .map(|v| v.as_vec2())
+                .transpose()?
+                .map(|p| p * sc)
+                .unwrap_or(attach_tf.pos);
+            let width_top = get_kw(&call.args, "width_top")
+                .or_else(|| get_kw(&call.args, "width"))
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(if is_panel { 0.45 } else { 0.16 })
+                * sc;
+            let width_bottom = get_kw(&call.args, "width_bottom")
+                .or_else(|| get_kw(&call.args, "flare"))
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(if is_panel { width_top } else { width_top * 2.1 })
+                * sc;
+            let length = get_kw(&call.args, "length")
+                .or_else(|| get_kw(&call.args, "height"))
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(if is_panel { 0.65 } else { 0.42 })
+                * sc;
+            let cols = get_kw(&call.args, "cols")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(5.0) as usize;
+            let rows = get_kw(&call.args, "rows")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(7.0) as usize;
+            let z_order = get_kw(&call.args, "z_order")
+                .map(|v| v.as_f64())
+                .transpose()?
+                .unwrap_or(4.0) as i32;
+            let col_rgb = parse_color_rgb(get_kw(&call.args, "color"))?.unwrap_or([0.28, 0.56, 0.84]);
+            let mat_name = get_kw(&call.args, "material")
+                .or_else(|| get_kw(&call.args, "preset"))
+                .map(|v| v.as_str())
+                .transpose()?
+                .unwrap_or("cotton");
+            let mat = ClothMaterial::from_preset(mat_name);
+            rig.cloths.retain(|c| c.name != name);
+            rig.cloths.push(ClothGarment2D::make_skirt_2d(
+                name,
+                attach_id,
+                attach_tf,
+                at,
+                width_top,
+                width_bottom,
+                length,
+                cols,
+                rows,
+                z_order,
+                [col_rgb[0], col_rgb[1], col_rgb[2], 1.0],
+                mat,
+            ));
+            Ok(RuntimeVal::Rig2D(rig))
+        }
+
+        "cloth_sim" | "cloth_sim_2d" => {
+            let RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                mut clip,
+                lint_cfg: lc,
+            } = input
+            else {
+                return Err("cloth_sim() requires a 2D animate() pipeline".into());
+            };
+            ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
+            let mut cfg = ClothSim2DConfig {
+                gravity: rig.gravity,
+                ..ClothSim2DConfig::default()
+            };
+            if let Some(g) = get_kw(&call.args, "gravity").map(|v| v.as_vec2()).transpose()? {
+                cfg.gravity = g;
+            }
+            if let Some(w) = get_kw(&call.args, "wind").map(|v| v.as_vec2()).transpose()? {
+                cfg.wind = w;
+            }
+            if let Some(ga) = get_kw(&call.args, "gust").map(|v| v.as_f64()).transpose()? {
+                cfg.gust_amp = ga;
+            }
+            if let Some(gh) = get_kw(&call.args, "gust_hz").map(|v| v.as_f64()).transpose()? {
+                cfg.gust_hz = gh;
+            }
+            if let Some(s) = get_kw(&call.args, "substeps").map(|v| v.as_f64()).transpose()? {
+                cfg.substeps = (s as usize).clamp(1, 32);
+            }
+            if let Some(it) = get_kw(&call.args, "iterations").map(|v| v.as_f64()).transpose()? {
+                cfg.iterations = (it as usize).clamp(1, 24);
+            }
+            if let Some(cb) = get_kw(&call.args, "collide_body").map(|v| v.as_bool()).transpose()? {
+                cfg.collide_body = cb;
+            }
+            if let Some(ref mut c) = clip {
+                simulate_cloth_2d(&rig, c, &cfg);
+            }
+            Ok(RuntimeVal::ClipBuilder2D {
+                rig,
+                name,
+                duration,
+                fps,
+                looped,
+                actuates,
+                ik_tracks,
+                keyframes,
+                draw_orders,
+                clip,
+                lint_cfg: lc,
+            })
+        }
+
         "secondary_chain" | "secondary_chain_2d" => {
             let RuntimeVal::ClipBuilder2D {
                 rig,
@@ -1570,10 +1796,18 @@ pub(crate) fn eval_call_2d(
                 return Err("secondary_chain() requires a 2D animate() pipeline".into());
             };
             ensure_clip_2d(&rig, &name, duration, fps, looped, &actuates, &ik_tracks, &keyframes, &draw_orders, &mut clip);
-            let bnames = parse_str_list(get_kw(&call.args, "bones"))?;
+            let bnames = parse_str_list(
+                get_kw(&call.args, "bones").or_else(|| get_kw(&call.args, "links")),
+            )?;
             let mut chain = Vec::with_capacity(bnames.len());
-            for bn in bnames {
-                chain.push(rig.link_id(&bn).ok_or_else(|| format!("unknown bone '{bn}'"))?);
+            let mut legacy_cape_only = !bnames.is_empty();
+            for bn in &bnames {
+                if let Some(id) = rig.link_id(bn) {
+                    chain.push(id);
+                    legacy_cape_only = false;
+                } else if !bn.starts_with("cape_") {
+                    return Err(format!("unknown bone '{bn}'"));
+                }
             }
             let halflife = get_kw(&call.args, "halflife")
                 .map(|v| v.as_f64())
@@ -1588,7 +1822,19 @@ pub(crate) fn eval_call_2d(
                 .transpose()?
                 .unwrap_or(Vec2::ZERO);
             if let Some(ref mut c) = clip {
-                apply_secondary_chain_2d(&rig, c, &chain, halflife, gravity, wind);
+                if !chain.is_empty() {
+                    apply_secondary_chain_2d(&rig, c, &chain, halflife, gravity, wind);
+                } else if legacy_cape_only && !rig.cloths.is_empty() {
+                    simulate_cloth_2d(
+                        &rig,
+                        c,
+                        &ClothSim2DConfig {
+                            gravity,
+                            wind,
+                            ..ClothSim2DConfig::default()
+                        },
+                    );
+                }
             }
             Ok(RuntimeVal::ClipBuilder2D {
                 rig,

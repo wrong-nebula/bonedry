@@ -530,6 +530,7 @@ fn fuzz_swept_ccd_against_dense_substep_ground_truth() {
                 },
             ],
             joint_tracks: Vec::new(),
+            cloth_tracks: Vec::new(),
             max_loop_residual_m: 0.0,
             peak_joint_torques: Vec::new(),
         };

@@ -2,8 +2,8 @@
 
 use crate::contact_sheet::ContactSheetConfig;
 use crate::d2::raster2d::{
-    collect_hits_at_time_2d, compute_framing_aabb_2d, render_rig_frame_2d, Canvas2D,
-    Frame2DRenderOpts, OrthoCamera2D,
+    collect_hits_at_time_2d, compute_framing_aabb_2d, render_rig_frame_2d, sample_cloth_verts_2d,
+    Canvas2D, Frame2DRenderOpts, OrthoCamera2D,
 };
 use crate::png::encode_rgb_png;
 use bonedry_core::{Clip2D, LintReport, Rig2D};
@@ -55,12 +55,14 @@ pub fn render_contact_sheet_2d_png(
         };
         let (red_links, hit_points) = collect_hits_at_time_2d(lint, t, half_bin, n_tiles == 1);
 
+        let cloth_verts = sample_cloth_verts_2d(rig, clip, t);
         let mut canvas = Canvas2D::new_studio(rw, rh, cfg.dark_theme);
         render_rig_frame_2d(
             &mut canvas,
             &cam,
             rig,
             &poses,
+            &cloth_verts,
             &draw_order,
             &red_links,
             &hit_points,
