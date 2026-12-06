@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
 import { createBoneDryWasm } from "../lib/runtime.mjs";
 
 const args = process.argv.slice(2);
@@ -15,7 +16,10 @@ const cmd = args[0];
 
 if (cmd === "spec") {
   const isGbnf = args.includes("--gbnf");
-  const { resp } = rt.callJson({ cmd: isGbnf ? "spec_gbnf" : "spec" });
+  const topicFlag = args.slice(1).find((a) => ["--core", "--2d", "--gamedev", "--robotics", "--full"].includes(a));
+  const { resp } = rt.callJson(
+    isGbnf ? { cmd: "spec_gbnf" } : { cmd: "spec", ...(topicFlag ? { topic: topicFlag } : {}) }
+  );
   process.stdout.write(resp.text);
   process.exit(0);
 }
@@ -28,6 +32,7 @@ if (cmd === "addons") {
 
 if (cmd === "eval" || cmd === "inspect") {
   let strict = false;
+  let denyWarnings = false;
   const outs = [];
   let streamStdout = false;
   let outFormat = "glb";
@@ -37,6 +42,8 @@ if (cmd === "eval" || cmd === "inspect") {
   for (let i = 1; i < args.length; i++) {
     if (args[i] === "--strict") {
       strict = true;
+    } else if (args[i] === "--deny-warnings") {
+      denyWarnings = true;
     } else if (args[i] === "--json") {
       // JSON telemetry is default
     } else if (args[i] === "--eval" || args[i] === "-e") {
@@ -90,9 +97,16 @@ if (cmd === "eval" || cmd === "inspect") {
     process.exit(1);
   }
 
-  rt.autoMountFromCode(code);
+  const scriptDir = scriptPath ? path.dirname(path.resolve(scriptPath)) : process.cwd();
+  rt.autoMountFromCode(code, scriptDir);
   const effectiveOuts = streamStdout ? [...outs, `stdout.${outFormat}`] : outs;
-  const { resp, artifacts } = rt.callJson({ cmd: "eval", code, strict, out: effectiveOuts });
+  const { resp, artifacts } = rt.callJson({
+    cmd: "eval",
+    code,
+    strict,
+    deny_warnings: denyWarnings,
+    out: effectiveOuts,
+  });
   if (!resp.ok) {
     console.error(`error: ${resp.error}`);
     if (String(resp.error).startsWith("strict lint failed:")) process.exit(2);

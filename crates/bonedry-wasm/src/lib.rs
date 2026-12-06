@@ -1,6 +1,6 @@
 use bonedry_cli::mcp::{handle_tool_call, tools_list_schema};
 use bonedry_cli::BoneDryEngine;
-use bonedry_core::dsl::{GBNF_GRAMMAR, SPEC_REFERENCE};
+use bonedry_core::dsl::{render_gbnf, render_spec, SpecTopic};
 use bonedry_core::ExportArtifact;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -78,14 +78,21 @@ pub unsafe extern "C" fn bonedry_mount_file(
 fn dispatch_command(engine: &mut BoneDryEngine, req: &Value) -> Value {
     let cmd = req["cmd"].as_str().unwrap_or("");
     match cmd {
-        "spec" => json!({ "ok": true, "text": SPEC_REFERENCE }),
-        "spec_gbnf" => json!({ "ok": true, "text": GBNF_GRAMMAR }),
+        "spec" => {
+            let topic = req["topic"]
+                .as_str()
+                .and_then(SpecTopic::from_flag)
+                .unwrap_or(SpecTopic::Core);
+            json!({ "ok": true, "text": render_spec(topic) })
+        }
+        "spec_gbnf" => json!({ "ok": true, "text": render_gbnf() }),
         "addons" => json!({ "ok": true, "result": engine.registry.manifests() }),
         "tools_list" => json!({ "ok": true, "result": tools_list_schema() }),
         "inspect" => json!({ "ok": true, "result": engine.inspect_json() }),
         "eval" => {
             let code = req["code"].as_str().unwrap_or("");
             let strict = req["strict"].as_bool().unwrap_or(false);
+            engine.deny_warnings = req["deny_warnings"].as_bool().unwrap_or(false);
             let outs: Vec<PathBuf> = req["out"]
                 .as_array()
                 .map(|arr| {
@@ -121,7 +128,10 @@ pub unsafe extern "C" fn bonedry_call_json(
         return 0;
     };
 
-    let resp_val = match serde_json::from_slice::<Value>(req_bytes) {
+    let resp_val = match std::str::from_utf8(req_bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|s| serde_json::from_str::<Value>(s).map_err(|e| e.to_string()))
+    {
         Ok(req) => dispatch_command(&mut sess.engine, &req),
         Err(e) => json!({ "ok": false, "error": format!("invalid json request: {e}") }),
     };

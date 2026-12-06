@@ -64,24 +64,6 @@ fn eval_tree_world_3d(rig: &RigGraph, local_deltas: &HashMap<LinkId, (Vec3, Quat
     poses
 }
 
-fn ground_clamp_3d(rig: &RigGraph, poses: &mut [Transform]) {
-    let mut lift = 0.0_f64;
-    for l in &rig.links {
-        if l.name.contains("foot") || l.tags.iter().any(|t| t.contains("foot")) {
-            let rest_z = l.rest_world.pos.z;
-            let cur_z = poses[l.id.0].pos.z;
-            if cur_z < rest_z {
-                lift = lift.max(rest_z - cur_z);
-            }
-        }
-    }
-    if lift > 0.0 {
-        for p in poses.iter_mut() {
-            p.pos.z += lift;
-        }
-    }
-}
-
 fn push_poses_3d(tracks: &mut [LinkTrack], poses: &[Transform]) {
     for (tr, tf) in tracks.iter_mut().zip(poses.iter()) {
         tr.positions.push(tf.pos);
@@ -158,12 +140,14 @@ pub fn generate_idle_breathe_3d(
         if let Some(ar) = arm_r {
             d.insert(ar, (Vec3::ZERO, Quat::from_axis_angle(Vec3::X, 0.04 * amp * breath)));
         }
-        let mut poses = eval_tree_world_3d(rig, &d);
-        ground_clamp_3d(rig, &mut poses);
+        let poses = eval_tree_world_3d(rig, &d);
         push_poses_3d(&mut tracks, &poses);
     }
 
     clip.link_tracks = tracks;
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
+    crate::polish::apply_motion_polish_3d(rig, &mut clip, 2);
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
     clip
 }
 
@@ -244,7 +228,7 @@ pub fn generate_swing_attack_3d(
             let k = smoothstep5((u - t_wind) / (t_strike - t_wind));
             (-1.0 + 2.15 * k, -0.35 + 1.35 * k)
         } else if u < t_hitstop {
-            let k = (u - t_strike) / (t_hitstop - t_strike);
+            let k = smoothstep5((u - t_strike) / (t_hitstop - t_strike));
             (1.15 + 0.04 * k, 1.0 - 0.05 * k)
         } else {
             let k = smoothstep5((u - t_hitstop) / (1.0 - t_hitstop));
@@ -252,10 +236,11 @@ pub fn generate_swing_attack_3d(
         };
 
         let mut d: HashMap<LinkId, (Vec3, Quat)> = HashMap::new();
+        let lunge_mag = (lunge * lunge + 0.02).sqrt() - (0.02_f64).sqrt();
         d.insert(
             pelvis,
             (
-                Vec3::new(0.08 * lunge, 0.0, -0.04 * lunge.abs()),
+                Vec3::new(0.08 * lunge, 0.0, -0.04 * lunge_mag),
                 Quat::from_axis_angle(Vec3::Z, sign * 0.24 * swing),
             ),
         );
@@ -304,12 +289,14 @@ pub fn generate_swing_attack_3d(
                 (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, 0.45 * swing)),
             );
         }
-        let mut poses = eval_tree_world_3d(rig, &d);
-        ground_clamp_3d(rig, &mut poses);
+        let poses = eval_tree_world_3d(rig, &d);
         push_poses_3d(&mut tracks, &poses);
     }
 
     clip.link_tracks = tracks;
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
+    crate::polish::apply_motion_polish_3d(rig, &mut clip, 2);
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
     clip.events.push(AnimEvent {
         time: dur * t_wind,
         name: "sfx_swing".into(),
@@ -423,12 +410,14 @@ pub fn generate_hit_react_3d(
         if let Some(ar) = arm_r {
             d.insert(ar, (Vec3::ZERO, Quat::from_axis_angle(Vec3::X, 0.55 * mag)));
         }
-        let mut poses = eval_tree_world_3d(rig, &d);
-        ground_clamp_3d(rig, &mut poses);
+        let poses = eval_tree_world_3d(rig, &d);
         push_poses_3d(&mut tracks, &poses);
     }
 
     clip.link_tracks = tracks;
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
+    crate::polish::apply_motion_polish_3d(rig, &mut clip, 2);
+    crate::polish::apply_foot_lock_3d(rig, &mut clip, 0.12);
     clip.events.push(AnimEvent {
         time: 0.0,
         name: "sfx_hit".into(),

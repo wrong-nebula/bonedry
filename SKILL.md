@@ -5,7 +5,7 @@ description: Rig, constrain, animate, simulate, train/roll out pure-Rust RL poli
 
 # BoneDry — Headless Rigging, Kinematics & Procedural Animation Engine
 
-Pure-Rust (~1.2 MB native / ~1.1 MB WASM) headless rigging, kinematics, procedural animation, and PufferLib RL policy engine built as a direct sibling to **Forma** (3D CAD), **Hullyeah** (mesh conditioning & convex decomposition), **Jolteon** (rendering), and **RootCause** (environments).
+Pure-Rust (`1.5 MB` native / `1.95 MB` WASM, `693 KB` gzipped) headless 3D + 2D rigging, kinematics, cloth, procedural animation, and PufferLib RL policy engine built as a direct sibling to **Forma** (3D CAD), **Hullyeah** (mesh conditioning & convex decomposition), **Jolteon** (rendering), and **RootCause** (environments).
 
 - **Canonical Core:** 3D uses meters, right-handed **Z-up**; 2D uses meters, right-handed **Y-up** (`+X` right, `+Y` up, `+θ` CCW radians; optional `units("px", ppu=100)`), degrees in `BoneDry-Pipe` DSL, and polymorphic operator dispatch across 3D and 2D pipelines.
 - **2D Physics, IK & Vector Rigging:** Enter 2D with `assembly_2d()`, `load_svg("art.svg")`, `skeleton_2d()`, `biped_2d()`, `quadruped_2d()`, `ragdoll_2d()`, `car_2d()`, or `plant_2d()`, then reuse `joint`, `loop_connect`, `gear_couple`, `bind_skin`, `cloth_cape`, `cloth_skirt`, `cloth_panel`, `animate`, `actuate`, `ik_track` (chain multiple for simultaneous multi-effector SDLS IK), `walk_cycle`, `cloth_sim`, `secondary_chain`, `simulate` (2D XPBD with `max_torque`, SAT/GJK/EPA & `EdgeChain` contacts), `smooth`, `avoid_collisions`, `lint`, and `extrude_3d` / `project_2d`.
@@ -21,10 +21,6 @@ Define a BoneDry product for a procedural rig, an imported Forma/Hullyeah assemb
 - **Binary contract:** Keep `target/release/bonedry` built in `<STACK_REPOS>/bonedry/target/release/bonedry` (or on `PATH`); the planner launches `bonedry mcp` with `cwd=<product_dir>` and calls `eval(code=..., strict=true, out=[...])` (or explicit `calls` with `eval`, `inspect`, `tx`, `export` accepting `out`, `paths`, or `path`).
 - **Typed handoffs & named slots:** Reference upstream Forma (`kind: "cad"`) or Hullyeah (`kind: "conditioned"`) outputs via `load("${arm_cad}")` and external `.bdpol.json` policies via `policy_blend(policy="${arm_policy}", ...)`. Exported `.glb` preserves flat, uniquely named rigid link tracks and `UCX_*` collision hulls for `rigid-stack` & Jolteon.
 - **Ready-to-run Goal Planner request:** See [`examples/forma_planner/goal_planner_request.json`](examples/forma_planner/goal_planner_request.json) (includes Forma 4-DOF arm → optional Hullyeah conditioning → BoneDry `policy_blend` + `.puffer.py` + `.mjcf` + `.usda` + `1920×1540` `.telemetry.png` with `png_size` check).
-
-## Cross-engine goal planner
-
-Define a BoneDry product for a procedural rig or supply an existing asset. Request the clip or preview through `achieve` and reference its output from any compatible consumer. [Goal planner guide](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md)
 
 ## Quick Setup (CLI & MCP)
 
@@ -82,7 +78,7 @@ BoneDry shares Forma and Hullyeah's exact Z-up/glTF coordinate contract, `UCX_<p
 
 ## 5-Step Agent Workflow
 
-1. **Discover DSL:** Run `bonedry spec` (or `bonedry spec --gbnf`) to see all operators.
+1. **Discover DSL:** Run `bonedry spec` (981-token core reference), `bonedry spec --2d` / `--gamedev` / `--robotics` / `--full` for focused domain specs, or `bonedry spec --gbnf` for the operator-exact constrained-decoding grammar. Use `--strict --deny-warnings` to enforce 0-error, 0-warning (`0-token-when-clean`) builds.
 2. **Build or Load Geometry:** Use `load("assembly.glb")` / `load()` (for `--in`), or built-in primitives (`part_box`, `part_cyl`, `part_gear`, `part_capsule`, `biped_rig`, `tree_rig`).
 3. **Define Kinematics / Skinning:**
    - **Mechanical / Robotics:** `rig_from_parts(root=..., density=...) | joint(...) | loop_connect(...) | gear_couple(...) | piston(...) | tendon(...)`

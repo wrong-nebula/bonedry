@@ -1,6 +1,6 @@
 # BoneDry (`bonedry-3d`)
 
-**A 1.0 MB native / 860 KB WASM pure-Rust headless rigging, kinematics & procedural animation engine built for AI agents, game engines, and robotics — CLI, WebAssembly, and 4-tool MCP server.**
+**A 1.5 MB native / 1.95 MB WASM (693 KB gzipped) pure-Rust headless 3D + 2D rigging, kinematics, cloth & procedural animation engine built for AI agents, game engines, and robotics — CLI, WebAssembly, and 4-tool MCP server.**
 
 <p align="center">
   <img src="assets/readme_hero.png" alt="BoneDry — Pure-Rust Headless Rigging, Kinematics & Procedural Animation Engine for AI Agents" width="100%" />
@@ -44,13 +44,13 @@ Models had **zero pretraining exposure** to `BoneDry-Pipe` (given only `bonedry 
 | **`pro`** | 25.0% / 100.0% | **100.0% / 100.0%** | 7,032 → **473** | 353 → **17.8** | 637 ms → **9.2 ms** |
 | **OVERALL (n=12)** | 33.3% / 66.7% | **75.0% / 91.7%** | 5,458 → **608 (9.0× fewer)** | 264 → **16.6 (15.9× less)** | 697 ms → **9.2 ms (75.5× faster)** |
 
-*Exact Blow & Binstock inertia matches `trimesh` to `≤ 1.26e-6` mass / `≤ 4.09e-5` principal tensor error across all 4 beveled CAD parts. MCP `tools/list` schema is `283` tokens (`o200k_base`); GBNF grammar is `337` tokens; full `bonedry spec` is `1,118` tokens.*
+*Exact Blow & Binstock inertia matches `trimesh` to `≤ 1.26e-6` mass / `≤ 4.09e-5` principal tensor error across all 4 beveled CAD parts. Current full 3D+2D+gamedev+cloth build: `1.50 MB` native / `1.95 MB` WASM (`693 KB` gzipped); progressive default `bonedry spec` is `981` `o200k_base` tokens (`--2d`/`--gamedev`/`--robotics`/`--full` on demand), and operator-exact `bonedry spec --gbnf` enumerates all `134` valid operators (`1,168` tokens). All 22/22 examples pass `--strict --deny-warnings` (0 errors, 0 warnings) and independent external verification ([`bench/verify_external.py`](bench/verify_external.py), including 11/11 headless Blender 5.3.0 `.glb` imports).*
 
 ---
 
 ## Features
 
-- **Declarative `BoneDry-Pipe` Language (`1,118` tokens + `337`-token GBNF):** Chain assembly loading, rigid/skeletal binding, joints, closed loops, procedural motion, smoothing, and deterministic linting cleanly (`load() | rig_from_parts(...) | joint(...) | gear_couple(...) | animate(...) | actuate(...) | lint(...)`) with zero fragile GUI clicking.
+- **Declarative `BoneDry-Pipe` Language (`981`-token default core spec + operator-exact `--gbnf`):** Chain assembly loading, rigid/skeletal binding, joints, closed loops, procedural motion, smoothing, and deterministic linting cleanly (`load() | rig_from_parts(...) | joint(...) | gear_couple(...) | animate(...) | actuate(...) | lint(...)`) with progressive topic specs (`--core`, `--2d`, `--gamedev`, `--robotics`, `--full`) and zero fragile GUI clicking.
 - **Exact Mechanical & Robotics Kinematics:**
   - **Blow & Binstock** exact watertight polyhedral mass, center of mass, full 3×3 symmetric inertia tensor, and 3×3 Jacobi principal-axis diagonalization.
   - **Müller (2020) rigid-body XPBD** positional & angular constraint projections supporting `fixed`, `hinge` (limits + motor), `slider`, `ball` (swing/twist cone), hydraulic telescoping `piston`, `gear_couple`, spatial `tendon`, and **closed-loop 4-bar linkages** (`< 1.6e-5 m` residual).
@@ -163,13 +163,13 @@ python3 rl/train_puffer_rig.py --env-py examples/forma_planner/arm.puffer.py --o
 
 ## Quickstart
 
-### Option 1 — Zero-Install via npm (Cross-Platform 860 KB WASM)
+### Option 1 — Zero-Install via npm (Cross-Platform 1.95 MB / 693 KB Gzipped WASM)
 
 ```bash
-npx -y bonedry-3d eval --strict --out four_bar_8f.png --out four_bar.glb --out four_bar.mjcf --out four_bar.urdf examples/four_bar.bd
+npx -y bonedry-3d eval --strict --deny-warnings --out four_bar_8f.png --out four_bar.glb --out four_bar.mjcf --out four_bar.urdf examples/four_bar.bd
 ```
 
-### Option 2 — Build Native Rust Binary (`1.0 MB`)
+### Option 2 — Build Native Rust Binary (`1.5 MB`)
 
 ```bash
 git clone https://github.com/wrong-nebula/bonedry.git
@@ -220,9 +220,9 @@ forma eval -e '...' --scene --out - \
 BoneDry is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**, **GBNF constrained decoding**, or the **zero-backend browser WASM playground**:
 
 - **LLM Agent Skill:** [`SKILL.md`](SKILL.md)
-- **Constrained-decoding grammar (`337` tokens):** `bonedry spec --gbnf`
-- **Language reference (`1,118` tokens):** `bonedry spec`
-- **Benchmarks & External Oracle:** [`bench/README.md`](bench/README.md)
+- **Operator-exact constrained-decoding grammar (134 operators):** `bonedry spec --gbnf`
+- **Progressive language reference (`981` tokens default):** `bonedry spec [--core | --2d | --gamedev | --robotics | --full]`
+- **Benchmarks & External Oracles:** [`bench/README.md`](bench/README.md) · [`bench/verify_external.py`](bench/verify_external.py)
 - **Zero-Backend Browser Playground:** [`web/index.html`](web/index.html) (loads `npm/wasm/bonedry.wasm` directly with drag-and-drop Forma/Hullyeah `.glb` VFS mounting)
 
 ### MCP Server Setup (`bonedry mcp` / `npx -y -p bonedry-3d bonedry-mcp`)
@@ -242,10 +242,10 @@ Add BoneDry's 4-tool stdio JSON-RPC 2.0 MCP server (`eval`, `inspect`, `tx`, `ex
 
 Or invoke directly from any shell-capable agent:
 ```bash
-bonedry spec                                                    # ~500-token BoneDry-Pipe reference
-bonedry spec --gbnf                                             # GBNF grammar for constrained decoding
+bonedry spec                                                    # 981-token default core reference (--2d|--gamedev|--robotics|--full)
+bonedry spec --gbnf                                             # Operator-exact GBNF grammar (all 134 valid operators)
 bonedry addons                                                  # List enabled core & addon exporters
-bonedry eval --strict --out strip.png --out out.glb script.bd   # Fused rig + motion + lint + export
+bonedry eval --strict --deny-warnings --out strip.png --out out.glb script.bd  # Fused rig + motion + 0-warning lint + export
 bonedry inspect --in forma.glb -e 'load() | rig_from_parts()'   # Exact Blow & Binstock inertia + UCX/LOD report
 ```
 

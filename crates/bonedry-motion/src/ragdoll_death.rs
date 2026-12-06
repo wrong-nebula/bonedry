@@ -56,15 +56,24 @@ pub fn generate_ragdoll_death_3d(
     let mut thud_emitted = false;
     let gravity = Vec3::new(0.0, 0.0, -9.81);
     let floor_z = 0.06;
+    let impulse_dur = 0.10_f64;
 
     for (fi, &t) in out.times.iter().enumerate() {
         if t <= trig + 1e-6 {
             for (li, l) in rig.links.iter().enumerate() {
                 let tf = src_clip.sample_link_pose(l.id, t).unwrap_or(l.rest_world);
                 pos[li] = tf.pos;
-                rot[li] = tf.rot;
+                rot[li] = if let Some(&prev_q) = tracks[li].rotations.last() {
+                    if tf.rot.dot(prev_q) < 0.0 {
+                        Quat::from_xyzw(-tf.rot.x, -tf.rot.y, -tf.rot.z, -tf.rot.w)
+                    } else {
+                        tf.rot
+                    }
+                } else {
+                    tf.rot
+                };
                 tracks[li].positions.push(tf.pos);
-                tracks[li].rotations.push(tf.rot);
+                tracks[li].rotations.push(rot[li]);
                 tracks[li].scales.push(tf.scale);
             }
             continue;
@@ -72,23 +81,13 @@ pub fn generate_ragdoll_death_3d(
 
         if !sim_started {
             sim_started = true;
-            // Extract exact incoming finite-difference linear velocities at `trig` + apply knockback impulse!
+            // Extract exact incoming finite-difference linear velocities at `trig`
             let t_prev = (trig - dt_frame).max(0.0);
             let h = (trig - t_prev).max(1e-3);
             for (li, l) in rig.links.iter().enumerate() {
                 let p_cur = src_clip.sample_link_pose(l.id, trig).unwrap_or(l.rest_world).pos;
                 let p_prv = src_clip.sample_link_pose(l.id, t_prev).unwrap_or(l.rest_world).pos;
-                let mut v = (p_cur - p_prv) / h;
-                // Weight knockback strongest on upper torso/chest/head for natural dramatic tumble
-                let w_imp = if l.name.contains("chest") || l.name.contains("head") || l.name.contains("spine") {
-                    1.25
-                } else if l.name.contains("foot") {
-                    0.25
-                } else {
-                    0.80
-                };
-                v += impulse * w_imp;
-                vel[li] = v;
+                vel[li] = (p_cur - p_prv) / h;
             }
             out.events.push(AnimEvent {
                 time: t,
@@ -97,17 +96,35 @@ pub fn generate_ragdoll_death_3d(
             });
         }
 
-        // Substepped XPBD articulated particle dynamics
+        // Substepped XPBD articulated particle dynamics with C^2 bell-shaped knockback force
         let substeps = 10usize;
-        let dt = (t - out.times[fi - 1]).max(1e-4) / (substeps as f64);
-        for _ in 0..substeps {
+        let frame_dt = (t - out.times[fi - 1]).max(1e-4);
+        let dt = frame_dt / (substeps as f64);
+        let t_base = out.times[fi - 1];
+        for step_i in 0..substeps {
+            let t_sub = t_base + (step_i as f64 + 0.5) * dt;
+            let elapsed = t_sub - trig;
+            let force_scale = if elapsed > 0.0 && elapsed < impulse_dur {
+                // Smooth raised-cosine pulse whose integral over [0, impulse_dur] equals 1.0
+                let s = elapsed / impulse_dur;
+                (1.0 - (2.0 * std::f64::consts::PI * s).cos()) / impulse_dur
+            } else {
+                0.0
+            };
             let prev = pos.clone();
-            for li in 0..n_links {
-                vel[li] += gravity * dt;
-                vel[li] *= (1.0 - 0.85 * dt).max(0.0);
+            for (li, l) in rig.links.iter().enumerate() {
+                let w_imp = if l.name.contains("chest") || l.name.contains("head") || l.name.contains("spine") {
+                    1.25
+                } else if l.name.contains("foot") {
+                    0.18
+                } else {
+                    0.80
+                };
+                vel[li] += (gravity + impulse * (w_imp * force_scale)) * dt;
+                vel[li] *= (1.0 - 0.95 * dt).max(0.0);
                 pos[li] += vel[li] * dt;
             }
-            // Project joint bone-length constraints (4 Gauss-Seidel iterations)
+            // Project joint bone-length constraints (5 Gauss-Seidel iterations)
             for _ in 0..5 {
                 for &(p, c, len, _, _) in &bone_edges {
                     let delta = pos[c] - pos[p];
@@ -116,22 +133,22 @@ pub fn generate_ragdoll_death_3d(
                     pos[p] += corr;
                     pos[c] -= corr;
                 }
-                // Ground plane contact with friction
-                for li in 0..n_links {
+                // Ground plane contact with realistic Coulomb friction (prevents post-collapse skating)
+                for (li, l) in rig.links.iter().enumerate() {
                     if pos[li].z < floor_z {
                         pos[li].z = floor_z;
-                        // Tangential ground friction
+                        let keep = if l.name.contains("foot") { 0.05 } else { 0.45 };
                         let dx = pos[li].x - prev[li].x;
                         let dy = pos[li].y - prev[li].y;
-                        pos[li].x = prev[li].x + dx * 0.65;
-                        pos[li].y = prev[li].y + dy * 0.65;
+                        pos[li].x = prev[li].x + dx * keep;
+                        pos[li].y = prev[li].y + dy * keep;
                     }
                 }
             }
             for li in 0..n_links {
                 vel[li] = (pos[li] - prev[li]) / dt;
                 if pos[li].z <= floor_z + 1e-3 && vel[li].z < 0.0 {
-                    vel[li].z = -vel[li].z * 0.12;
+                    vel[li].z = -vel[li].z * 0.05;
                 }
             }
         }
@@ -148,6 +165,14 @@ pub fn generate_ragdoll_death_3d(
             if !bone_edges.iter().any(|&(pp, _, _, _, _)| pp == c) {
                 let p_dq = rot[p].mul(rig.links[p].rest_world.rot.conjugate()).normalize();
                 rot[c] = p_dq.mul(rig.links[c].rest_world.rot).normalize();
+            }
+        }
+        // Enforce continuous quaternion hemisphere across frames (prevents QUAT_HEMISPHERE_FLIP)
+        for li in 0..n_links {
+            if let Some(&prev_q) = tracks[li].rotations.last() {
+                if rot[li].dot(prev_q) < 0.0 {
+                    rot[li] = Quat::from_xyzw(-rot[li].x, -rot[li].y, -rot[li].z, -rot[li].w);
+                }
             }
         }
 
@@ -178,6 +203,7 @@ pub fn generate_ragdoll_death_3d(
         }
     }
     out.link_tracks = tracks;
+    crate::polish::apply_motion_polish_3d(rig, &mut out, 2);
     out
 }
 

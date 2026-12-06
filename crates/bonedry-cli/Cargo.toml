@@ -27,7 +27,7 @@ bonedry-lint = { workspace = true }
 bonedry-render = { workspace = true }
 bonedry-export = { workspace = true }
 bonedry-robotics = { workspace = true, optional = true }
-bonedry-puffer = { workspace = true, optional = true }
+bonedry-puffer = { path = "../../addons/bonedry-puffer", default-features = false, optional = true }
 bonedry-usd = { workspace = true, optional = true }
 bonedry-ue = { workspace = true, optional = true }
 bonedry-godot = { workspace = true, optional = true }

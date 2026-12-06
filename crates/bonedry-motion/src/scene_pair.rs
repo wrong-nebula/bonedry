@@ -160,8 +160,17 @@ pub fn compose_pair_scene_3d(
                 let lt = (t - delay).clamp(0.0, src_clip.duration);
                 let pose = src_clip.sample_link_pose(l.id, lt).unwrap_or(l.rest_world);
                 let w = root_tf.compose(&pose);
+                let q = if let Some(&prev_q) = rotations.last() {
+                    if w.rot.dot(prev_q) < 0.0 {
+                        Quat::from_xyzw(-w.rot.x, -w.rot.y, -w.rot.z, -w.rot.w)
+                    } else {
+                        w.rot
+                    }
+                } else {
+                    w.rot
+                };
                 positions.push(w.pos);
-                rotations.push(w.rot);
+                rotations.push(q);
                 scales.push(w.scale);
             }
             clip.link_tracks.push(LinkTrack {

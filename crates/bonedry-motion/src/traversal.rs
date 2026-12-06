@@ -5,8 +5,22 @@ use crate::locomotion::{generate_walk_cycle, StrideWheelConfig};
 use bonedry_core::{
     AnimEvent, Clip, HitboxKind, HitboxWindow3D, LinkId, LinkTrack, Quat, RigGraph, Transform, Vec3,
 };
+use bonedry_solve::solve_two_bone_ik;
 use std::collections::HashMap;
 use std::f64::consts::PI;
+
+#[inline]
+fn quintic_hermite(p0: f64, m0: f64, p1: f64, m1: f64, s: f64) -> f64 {
+    let s2 = s * s;
+    let s3 = s2 * s;
+    let s4 = s3 * s;
+    let s5 = s4 * s;
+    let h00 = 1.0 - 10.0 * s3 + 15.0 * s4 - 6.0 * s5;
+    let h10 = s - 6.0 * s3 + 8.0 * s4 - 3.0 * s5;
+    let h01 = 10.0 * s3 - 15.0 * s4 + 6.0 * s5;
+    let h11 = -4.0 * s3 + 7.0 * s4 - 3.0 * s5;
+    h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
+}
 
 #[inline]
 fn smoothstep5(t: f64) -> f64 {
@@ -408,7 +422,8 @@ pub fn generate_strafe_pack_3d(
     primary
 }
 
-/// Generate a looping 3D Quadruped `trot` (diagonal pairs) or `gallop` (rotary bounding) gait clip.
+/// Generate a looping 3D Quadruped `trot` (diagonal pairs) or `gallop` (rotary bounding) gait clip
+/// with C^2 surveyor-wheel 2-bone leg IK matching ground contact speed (zero hoof slide).
 #[must_use]
 pub fn generate_quadruped_gait_3d(
     rig: &RigGraph,
@@ -419,9 +434,8 @@ pub fn generate_quadruped_gait_3d(
     speed: f64,
 ) -> Clip {
     let is_gallop = gait.eq_ignore_ascii_case("gallop") || gait.eq_ignore_ascii_case("run");
-    let dur = duration.max(if is_gallop { 0.45 } else { 0.65 });
+    let dur = duration.max(if is_gallop { 0.55 } else { 0.70 });
     let mut clip = Clip::new(name, dur, fps, true);
-    clip.declared_speed_mps = Some(speed.max(if is_gallop { 4.2 } else { 2.0 }));
     let n = clip.num_frames();
     let mut tracks = init_tracks(rig, n);
 
@@ -433,77 +447,135 @@ pub fn generate_quadruped_gait_3d(
     let tail1 = rig.link_id("tail_1");
     let tail2 = rig.link_id("tail_2");
 
-    // Leg phase offsets in [0, 1):
+    // Leg phase offsets in [0, 1) plus owning parent torso link and pole-bend direction:
     // Trot: diagonal pairs (FL+BR = 0.0, FR+BL = 0.5)
-    // Gallop: rotary lead sequence (BL=0.0, BR=0.18, FL=0.52, FR=0.70)
-    let legs: [(&str, &str, f64); 4] = if is_gallop {
+    // Gallop: rotary lead sequence rotated so no leg crosses stance/swing at loop seam u=0
+    let legs: [(&str, &str, &str, f64, f64); 4] = if is_gallop {
         [
-            ("thigh_BL", "shin_BL", 0.00),
-            ("thigh_BR", "shin_BR", 0.18),
-            ("thigh_FL", "shin_FL", 0.52),
-            ("thigh_FR", "shin_FR", 0.70),
+            ("thigh_BL", "shin_BL", "pelvis", 0.12, 1.0),
+            ("thigh_BR", "shin_BR", "pelvis", 0.30, 1.0),
+            ("thigh_FL", "shin_FL", "chest", 0.64, -1.0),
+            ("thigh_FR", "shin_FR", "chest", 0.82, -1.0),
         ]
     } else {
         [
-            ("thigh_FL", "shin_FL", 0.00),
-            ("thigh_BR", "shin_BR", 0.00),
-            ("thigh_FR", "shin_FR", 0.50),
-            ("thigh_BL", "shin_BL", 0.50),
+            ("thigh_FL", "shin_FL", "chest", 0.18, -1.0),
+            ("thigh_BR", "shin_BR", "pelvis", 0.18, 1.0),
+            ("thigh_FR", "shin_FR", "chest", 0.68, -1.0),
+            ("thigh_BL", "shin_BL", "pelvis", 0.68, 1.0),
         ]
     };
 
-    let amp = if is_gallop { 0.72 } else { 0.44 };
-    let bounce = if is_gallop { 0.10 } else { 0.035 };
+    // Physically reachable stance arc so every hoof matches declared ground velocity with zero slide
+    // and every leg remains comfortably inside its non-singular 2-bone IK workspace.
+    let max_stance_dist = if is_gallop { 0.26 } else { 0.22 };
+    let stance_dur = 0.5 * dur;
+    let swing_dur = 0.5 * dur;
+    let target_v = speed.max(0.4);
+    let stance_dist = (target_v * stance_dur).min(max_stance_dist);
+    let effective_speed = stance_dist / stance_dur;
+    clip.declared_speed_mps = Some(effective_speed);
+    let end_slope = -effective_speed * swing_dur;
+    let step_h = if is_gallop { 0.11 } else { 0.08 };
+    let bounce = if is_gallop { 0.032 } else { 0.018 };
 
     for fi in 0..n {
         let u = (fi as f64) / ((n - 1).max(1) as f64);
         let th = 2.0 * PI * u;
-        let spine_pitch = if is_gallop { 0.24 * th.sin() } else { 0.05 * (2.0 * th).sin() };
-        let body_z = if is_gallop { bounce * th.cos() } else { bounce * (2.0 * th).sin() };
+        let spine_pitch = if is_gallop { 0.16 * th.sin() } else { 0.04 * (2.0 * th).sin() };
+        let body_z = -0.055
+            - if is_gallop {
+                0.5 * bounce * (1.0 - th.cos())
+            } else {
+                0.5 * bounce * (1.0 - (2.0 * th).cos())
+            };
 
         let mut d: HashMap<LinkId, (Vec3, Quat)> = HashMap::new();
         d.insert(
             pelvis,
             (
                 Vec3::new(0.0, 0.0, body_z),
-                Quat::from_axis_angle(Vec3::Y, -spine_pitch * 0.5),
+                Quat::from_axis_angle(Vec3::Y, -spine_pitch * 0.45),
             ),
         );
         if let Some(s) = spine {
             d.insert(s, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, spine_pitch)));
         }
         if let Some(c) = chest {
-            d.insert(c, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, spine_pitch * 0.65)));
+            d.insert(c, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, spine_pitch * 0.55)));
         }
         if let Some(nk) = neck {
-            d.insert(nk, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -spine_pitch * 0.85)));
+            d.insert(nk, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -spine_pitch * 0.80)));
         }
         if let Some(hd) = head {
             d.insert(hd, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -spine_pitch * 0.35)));
         }
         if let Some(t1) = tail1 {
-            d.insert(t1, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -0.35 * (th - 0.6).sin())));
+            d.insert(t1, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -0.28 * (th - 0.6).sin())));
         }
         if let Some(t2) = tail2 {
-            d.insert(t2, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -0.45 * (th - 1.2).sin())));
-        }
-
-        for &(th_name, sh_name, ph) in &legs {
-            let p = 2.0 * PI * (u + ph);
-            let swing = amp * p.sin();
-            // Smooth C-infinity knee lift avoids derivative kinks at loop seams!
-            let lift = 0.5 * (1.0 + p.cos());
-            let lift_smooth = lift * lift;
-            if let Some(tid) = rig.link_id(th_name) {
-                d.insert(tid, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, swing)));
-            }
-            if let Some(sid) = rig.link_id(sh_name) {
-                d.insert(sid, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, 0.72 * lift_smooth)));
-            }
+            d.insert(t2, (Vec3::ZERO, Quat::from_axis_angle(Vec3::Y, -0.36 * (th - 1.2).sin())));
         }
 
         let mut poses = eval_tree_world_3d(rig, &d);
-        ground_clamp_3d(rig, &mut poses);
+
+        // Solve all 4 quadruped legs via C^2 surveyor-wheel 2-bone IK
+        for &(th_name, sh_name, parent_name, ph, bend_x) in &legs {
+            let (Some(tid), Some(sid)) = (rig.link_id(th_name), rig.link_id(sh_name)) else {
+                continue;
+            };
+            let pid = rig.link_id(parent_name).unwrap_or(pelvis);
+            let parent_delta = poses[pid.0].compose(&rig.links[pid.0].rest_world.inverse_rigid());
+
+            let th_rest = rig.links[tid.0].rest_world;
+            let sh_rest = rig.links[sid.0].rest_world;
+            let hip_anchor = rig
+                .joints
+                .iter()
+                .find(|j| j.child == tid)
+                .map(|j| rig.links[j.parent.0].rest_world.transform_point(j.anchor_parent))
+                .unwrap_or(th_rest.pos + Vec3::new(0.0, 0.0, 0.14));
+            let knee_anchor = rig
+                .joints
+                .iter()
+                .find(|j| j.child == sid)
+                .map(|j| rig.links[j.parent.0].rest_world.transform_point(j.anchor_parent))
+                .unwrap_or(0.5 * (th_rest.pos + sh_rest.pos));
+            let l1 = (knee_anchor - hip_anchor).length().max(0.15);
+            let l2 = (sh_rest.pos - knee_anchor).length().max(0.12);
+            let hip_w = parent_delta.transform_point(hip_anchor);
+
+            let p = (u + ph).rem_euclid(1.0);
+            let hoof_target = if p < 0.5 {
+                let s = p * 2.0;
+                let x = sh_rest.pos.x + 0.5 * stance_dist - effective_speed * (stance_dur * s);
+                Vec3::new(x, sh_rest.pos.y, sh_rest.pos.z)
+            } else {
+                let s = (p - 0.5) * 2.0;
+                let x0 = sh_rest.pos.x - 0.5 * stance_dist;
+                let x1 = sh_rest.pos.x + 0.5 * stance_dist;
+                let x = quintic_hermite(x0, end_slope, x1, end_slope, s);
+                let lift = step_h * (PI * s).sin().powi(2);
+                Vec3::new(x, sh_rest.pos.y, sh_rest.pos.z + lift)
+            };
+
+            let pole = hip_w + Vec3::new(bend_x * 0.5, 0.0, -0.1);
+            let ik = solve_two_bone_ik(hip_w, l1, l2, hoof_target, pole);
+
+            let u_rest_dir = (knee_anchor - hip_anchor).normalize_or_zero();
+            let l_rest_dir = (sh_rest.pos - knee_anchor).normalize_or_zero();
+            let u_dir = (ik.mid - hip_w).normalize_or_zero();
+            let l_dir = (ik.end - ik.mid).normalize_or_zero();
+            let th_rot = Quat::from_rotation_arc(u_rest_dir, u_dir).mul(th_rest.rot).normalize();
+            let sh_rot = Quat::from_rotation_arc(l_rest_dir, l_dir).mul(sh_rest.rot).normalize();
+
+            // Place rigid thigh at its midpoint along hip->knee and shin at solved hoof_target
+            let th_center_off = th_rest.pos - hip_anchor;
+            let th_pos = hip_w + Quat::from_rotation_arc(u_rest_dir, u_dir).rotate_vec3(th_center_off);
+            poses[tid.0] = Transform::from_pos_rot(th_pos, th_rot);
+            poses[sid.0] = Transform::from_pos_rot(ik.end, sh_rot);
+        }
+
         push_poses(&mut tracks, &poses);
     }
 

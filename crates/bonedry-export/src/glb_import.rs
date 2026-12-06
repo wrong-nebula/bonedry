@@ -245,7 +245,9 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
         off += chunk_len;
     }
 
-    let json: Value = serde_json::from_slice(json_bytes.ok_or("GLB missing JSON chunk")?)
+    let json_raw = json_bytes.ok_or("GLB missing JSON chunk")?;
+    let json_str = std::str::from_utf8(json_raw).map_err(|e| format!("GLB JSON UTF-8 error: {e}"))?;
+    let json: Value = serde_json::from_str(json_str)
         .map_err(|e| format!("GLB JSON parse error: {e}"))?;
 
     let nodes = json["nodes"].as_array().cloned().unwrap_or_default();
@@ -583,7 +585,9 @@ pub fn import_glb_animated_bytes(bytes: &[u8]) -> Result<(RigGraph, Vec<Clip>), 
     }
     let json_len = read_u32_le(bytes, 12)? as usize;
     let json_end = 20 + json_len;
-    let json: Value = serde_json::from_slice(bytes.get(20..json_end).ok_or("truncated GLB JSON")?)
+    let json_raw = bytes.get(20..json_end).ok_or("truncated GLB JSON")?;
+    let json_str = std::str::from_utf8(json_raw).map_err(|e| format!("invalid GLB JSON UTF-8: {e}"))?;
+    let json: Value = serde_json::from_str(json_str)
         .map_err(|e| format!("invalid GLB JSON: {e}"))?;
     let bin: &[u8] = if json_end + 8 <= bytes.len() {
         let bin_len = read_u32_le(bytes, json_end)? as usize;

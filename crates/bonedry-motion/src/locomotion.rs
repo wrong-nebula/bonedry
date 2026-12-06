@@ -43,15 +43,19 @@ impl Default for StrideWheelConfig {
     }
 }
 
-/// Exact C^1 cubic Hermite interpolation on `s in [0, 1]` with endpoint positions & derivatives.
+/// Exact C^2 quintic Hermite interpolation on `s in [0, 1]` matching endpoint positions & slopes
+/// with zero second derivatives (`p''(0) = p''(1) = 0`) for jerk-free stance/swing transitions.
 #[inline]
-fn hermite(p0: f64, m0: f64, p1: f64, m1: f64, s: f64) -> f64 {
+fn quintic_hermite(p0: f64, m0: f64, p1: f64, m1: f64, s: f64) -> f64 {
     let s2 = s * s;
     let s3 = s2 * s;
-    (2.0 * s3 - 3.0 * s2 + 1.0) * p0
-        + (s3 - 2.0 * s2 + s) * m0
-        + (-2.0 * s3 + 3.0 * s2) * p1
-        + (s3 - s2) * m1
+    let s4 = s3 * s;
+    let s5 = s4 * s;
+    let h00 = 1.0 - 10.0 * s3 + 15.0 * s4 - 6.0 * s5;
+    let h10 = s - 6.0 * s3 + 8.0 * s4 - 3.0 * s5;
+    let h01 = 10.0 * s3 - 15.0 * s4 + 6.0 * s5;
+    let h11 = -4.0 * s3 + 7.0 * s4 - 3.0 * s5;
+    h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
 }
 
 /// Compute bone world orientation aligning its local rest direction `(tail - head)` to `new_dir`.
@@ -126,11 +130,11 @@ pub fn generate_walk_cycle(
             let x = rest_ankle.x + 0.5 * stance_dist - speed * (stance_dur * s);
             Vec3::new(x, rest_ankle.y, rest_ankle.z)
         } else {
-            // Swing phase: C^1 Hermite horizontal arc + C^1 sin^2 lift arc
+            // Swing phase: C^2 quintic Hermite horizontal arc + smooth low-harmonic sin^2 lift
             let s = (u - 0.5) / 0.5;
             let x0 = rest_ankle.x - 0.5 * stance_dist;
             let x1 = rest_ankle.x + 0.5 * stance_dist;
-            let x = hermite(x0, end_slope, x1, end_slope, s);
+            let x = quintic_hermite(x0, end_slope, x1, end_slope, s);
             let lift = cfg.step_height_m * (PI * s).sin().powi(2);
             Vec3::new(x, rest_ankle.y, rest_ankle.z + lift)
         }

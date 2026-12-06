@@ -189,7 +189,7 @@ pub fn generate_swing_attack_2d(
             let k = smoothstep5((u - t_wind) / (t_strike - t_wind));
             (-1.0 + 2.15 * k, -0.35 + 1.35 * k)
         } else if u < t_hitstop {
-            let k = (u - t_strike) / (t_hitstop - t_strike);
+            let k = smoothstep5((u - t_strike) / (t_hitstop - t_strike));
             (1.15 + 0.04 * k, 1.0 - 0.05 * k)
         } else {
             let k = smoothstep5((u - t_hitstop) / (1.0 - t_hitstop));
@@ -197,7 +197,8 @@ pub fn generate_swing_attack_2d(
         };
 
         let mut d: HashMap<LinkId, (Vec2, f64)> = HashMap::new();
-        d.insert(pelvis, (Vec2::new(0.08 * lunge, -0.03 * lunge.abs()), -0.06 * lunge));
+        let lunge_mag = (lunge * lunge + 0.02).sqrt() - (0.02_f64).sqrt();
+        d.insert(pelvis, (Vec2::new(0.08 * lunge, -0.03 * lunge_mag), -0.06 * lunge));
         if let Some(t) = torso {
             d.insert(t, (Vec2::ZERO, -0.24 * lunge + 0.12 * swing.min(0.0)));
         }
@@ -225,6 +226,7 @@ pub fn generate_swing_attack_2d(
     }
 
     clip.link_tracks = tracks;
+    crate::polish::apply_foot_lock_2d(rig, &mut clip, 0.12);
     clip.events.push(AnimEvent {
         time: dur * t_wind,
         name: "sfx_swing".into(),
@@ -333,6 +335,7 @@ pub fn generate_hit_react_2d(
     }
 
     clip.link_tracks = tracks;
+    crate::polish::apply_foot_lock_2d(rig, &mut clip, 0.12);
     clip.events.push(AnimEvent {
         time: 0.0,
         name: "sfx_hit".into(),

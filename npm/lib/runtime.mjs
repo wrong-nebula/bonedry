@@ -42,14 +42,19 @@ export async function createBoneDryWasm(wasmPath) {
     }
   }
 
-  /** Automatically mount any local files referenced by `load("...")` in BoneDry-Pipe code. */
+  /** Automatically mount any local files referenced by `load`/`load_svg`/`load_anim`/`policy_*` in BoneDry-Pipe code. */
   function autoMountFromCode(code, baseDir = process.cwd()) {
-    const re = /\bload\s*\(\s*"([^"]+)"\s*\)/g;
+    const re =
+      /\b(?:(?:load|load_svg|load_anim|policy_rollout|policy_blend)\s*\(\s*"([^"]+)"|(?:path|policy)\s*=\s*"([^"]+)")/g;
     let m;
     while ((m = re.exec(code)) !== null) {
-      const refPath = m[1];
-      const diskPath = path.isAbsolute(refPath) ? refPath : path.resolve(baseDir, refPath);
-      if (fs.existsSync(diskPath)) {
+      const refPath = m[1] || m[2];
+      if (!refPath || refPath === "-") continue;
+      const candidates = path.isAbsolute(refPath)
+        ? [refPath]
+        : [path.resolve(baseDir, refPath), path.resolve(process.cwd(), refPath)];
+      const diskPath = candidates.find((p) => fs.existsSync(p));
+      if (diskPath) {
         mountFile(refPath, fs.readFileSync(diskPath));
       }
     }
@@ -97,13 +102,19 @@ export async function createBoneDryWasm(wasmPath) {
 
 /** One-shot helper for evaluating a BoneDry-Pipe script in Node.js / ESM. */
 export async function evalPipe(code, options = {}) {
-  const { strict = false, out = [], files = {}, wasmPath } = options;
+  const { strict = false, denyWarnings = false, out = [], files = {}, wasmPath } = options;
   const rt = await createBoneDryWasm(wasmPath);
   for (const [k, v] of Object.entries(files)) {
     rt.mountFile(k, v);
   }
   rt.autoMountFromCode(code);
-  const { resp, artifacts } = rt.callJson({ cmd: "eval", code, strict, out });
+  const { resp, artifacts } = rt.callJson({
+    cmd: "eval",
+    code,
+    strict,
+    deny_warnings: denyWarnings,
+    out,
+  });
   if (!resp.ok) {
     throw new Error(resp.error || "BoneDry eval failed");
   }

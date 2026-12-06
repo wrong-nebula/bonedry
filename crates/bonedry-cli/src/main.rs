@@ -1,5 +1,5 @@
 use bonedry_cli::{mcp, BoneDryEngine};
-use bonedry_core::dsl::{GBNF_GRAMMAR, SPEC_REFERENCE};
+use bonedry_core::dsl::{render_gbnf, render_spec, SpecTopic};
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -12,9 +12,9 @@ fn print_usage() {
     eprintln!(
         "BoneDry 0.2.0 — Headless Rigging, Kinematics & Procedural Animation Engine\n\
          Usage:\n\
-         \tbonedry spec [--gbnf]\n\
-         \tbonedry eval [--strict] [--json] [--in <mesh.glb | ->] [-e <code>] [--out <path | -> ...] [--format <glb|png|mjcf|urdf|usda>] [script.bd | -]\n\
-         \tbonedry watch [--strict] [--interval <ms>] [--once] [--in <mesh.glb>] [--out <path> ...] <script.bd>\n\
+         \tbonedry spec [--core | --2d | --gamedev | --robotics | --full | --gbnf]\n\
+         \tbonedry eval [--strict] [--deny-warnings] [--json] [--in <mesh.glb | ->] [-e <code>] [--out <path | -> ...] [--format <glb|png|mjcf|urdf|usda>] [script.bd | -]\n\
+         \tbonedry watch [--strict] [--deny-warnings] [--interval <ms>] [--once] [--in <mesh.glb>] [--out <path> ...] <script.bd>\n\
          \tbonedry inspect [--in <mesh.glb | ->] [-e <code>] [script.bd | -]\n\
          \tbonedry addons\n\
          \tbonedry mcp\n\
@@ -32,9 +32,14 @@ fn main() {
     match args[0].as_str() {
         "spec" => {
             if args.iter().any(|a| a == "--gbnf") {
-                print!("{GBNF_GRAMMAR}");
+                print!("{}", render_gbnf());
             } else {
-                print!("{SPEC_REFERENCE}");
+                let topic = args
+                    .iter()
+                    .skip(1)
+                    .find_map(|a| SpecTopic::from_flag(a))
+                    .unwrap_or(SpecTopic::Core);
+                print!("{}", render_spec(topic));
             }
         }
         "addons" => {
@@ -50,6 +55,7 @@ fn main() {
         }
         "watch" => {
             let mut strict = false;
+            let mut deny_warnings = false;
             let mut once = false;
             let mut interval_ms: u64 = 150;
             let mut outs: Vec<PathBuf> = Vec::new();
@@ -60,6 +66,7 @@ fn main() {
             while i < args.len() {
                 match args[i].as_str() {
                     "--strict" => strict = true,
+                    "--deny-warnings" => deny_warnings = true,
                     "--once" => once = true,
                     "--interval" => {
                         i += 1;
@@ -124,6 +131,7 @@ fn main() {
                     match fs::read_to_string(&script) {
                         Ok(code) => {
                             let mut engine = BoneDryEngine::new();
+                            engine.deny_warnings = deny_warnings;
                             if let Some(ref mp) = in_mesh {
                                 if let Ok(bytes) = fs::read(mp) {
                                     engine.mount_file("-", bytes.clone());
@@ -160,6 +168,7 @@ fn main() {
         "eval" | "inspect" => {
             let is_inspect = args[0] == "inspect";
             let mut strict = false;
+            let mut deny_warnings = false;
             let mut outs: Vec<PathBuf> = Vec::new();
             let mut stream_stdout = false;
             let mut out_format = String::from("glb");
@@ -171,6 +180,7 @@ fn main() {
             while i < args.len() {
                 match args[i].as_str() {
                     "--strict" => strict = true,
+                    "--deny-warnings" => deny_warnings = true,
                     "--json" => {}
                     "--eval" | "-e" => {
                         i += 1;
@@ -215,6 +225,7 @@ fn main() {
             }
 
             let mut engine = BoneDryEngine::new();
+            engine.deny_warnings = deny_warnings;
 
             // Optional Forma/Hullyeah pipe input: `--in <path | ->` mounts binary `.glb` into VFS
             let mut stdin_consumed = false;

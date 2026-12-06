@@ -30,7 +30,13 @@ rt.mountFile("-", glbArt.bytes);
 const spec = rt.callJson({ cmd: "spec" });
 assert.equal(spec.resp.ok, true);
 assert.ok(spec.resp.text.includes("BoneDry-Pipe"));
-assert.ok(spec.resp.text.includes("2D Mode"));
+assert.ok(spec.resp.text.includes("--2d"));
+const spec2d = rt.callJson({ cmd: "spec", topic: "--2d" });
+assert.equal(spec2d.resp.ok, true);
+assert.ok(spec2d.resp.text.includes("load_svg"));
+const gbnf = rt.callJson({ cmd: "spec_gbnf" });
+assert.equal(gbnf.resp.ok, true);
+assert.ok(gbnf.resp.text.includes("op_name"));
 
 // Verify 2D rigging, walk cycle, SVG, Spine 4.2, and Godot 4 2D parity in WASM
 const res2d = await evalPipe(

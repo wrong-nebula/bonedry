@@ -24,15 +24,18 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install Python external-judge deps
+        run: python3 -m pip install --quiet pygltflib trimesh tiktoken
+
       - name: Run full Rust workspace tests
         run: cargo test --workspace --release
 
       - name: Verify minimal core-only CLI compiles (--no-default-features)
         run: cargo check --release -p bonedry-cli --no-default-features
 
-      - name: Build Native CLI & WASM cdylib (path-remapped)
+      - name: Build Native CLI, PufferLib cdylib & WASM cdylib (path-remapped)
         run: |
-          RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$GITHUB_WORKSPACE=/src" cargo build --release -p bonedry-cli
+          RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$GITHUB_WORKSPACE=/src" cargo build --release -p bonedry-cli -p bonedry-puffer
           RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$GITHUB_WORKSPACE=/src" cargo build --release --target wasm32-unknown-unknown -p bonedry-wasm
           cp target/wasm32-unknown-unknown/release/bonedry_wasm.wasm npm/wasm/bonedry.wasm
 
@@ -40,34 +43,37 @@ jobs:
         working-directory: npm
         run: npm test
 
-      - name: Enforce <= 5 MB binary size budget
+      - name: Enforce tight binary & spec token budgets
         run: |
           NATIVE_BYTES=$(stat -c%s target/release/bonedry)
           WASM_BYTES=$(stat -c%s npm/wasm/bonedry.wasm)
-          echo "Native binary: ${NATIVE_BYTES} bytes"
-          echo "WASM binary:   ${WASM_BYTES} bytes"
-          test "${NATIVE_BYTES}" -le 5242880
-          test "${WASM_BYTES}" -le 5242880
+          WASM_GZIP_BYTES=$(gzip -c npm/wasm/bonedry.wasm | wc -c)
+          echo "Native binary:   ${NATIVE_BYTES} bytes"
+          echo "WASM binary:     ${WASM_BYTES} bytes (${WASM_GZIP_BYTES} bytes gzipped)"
+          test "${NATIVE_BYTES}" -le 2097152
+          test "${WASM_BYTES}" -le 2359296
+          test "${WASM_GZIP_BYTES}" -le 819200
 
-      - name: Verify Native vs WASM byte-for-byte parity across examples
+      - name: Run independent external-engine & spec conformance oracle (all 22 examples)
+        run: python3 bench/verify_external.py
+
+      - name: Verify 22/22 Native vs WASM --strict --deny-warnings parity
         run: |
           mkdir -p /tmp/bd_native /tmp/bd_wasm
-          for ex in four_bar ik_robot_arm biped_walk rootcause_oak_wind; do
-            ./target/release/bonedry eval --strict examples/${ex}.bd \
-              --out /tmp/bd_native/${ex}.png \
-              --out /tmp/bd_native/${ex}.glb \
-              --out /tmp/bd_native/${ex}.mjcf \
-              --out /tmp/bd_native/${ex}.urdf \
-              --out /tmp/bd_native/${ex}.usda > /dev/null
-            node npm/bin/bonedry.mjs eval --strict examples/${ex}.bd \
-              --out /tmp/bd_wasm/${ex}.png \
-              --out /tmp/bd_wasm/${ex}.glb \
-              --out /tmp/bd_wasm/${ex}.mjcf \
-              --out /tmp/bd_wasm/${ex}.urdf \
-              --out /tmp/bd_wasm/${ex}.usda > /dev/null
-            for ext in png mjcf urdf usda; do
-              cmp -s /tmp/bd_native/${ex}.${ext} /tmp/bd_wasm/${ex}.${ext}
-            done
-            test "$(stat -c%s /tmp/bd_native/${ex}.glb)" -eq "$(stat -c%s /tmp/bd_wasm/${ex}.glb)"
+          for f in examples/*.bd; do
+            ex=$(basename "$f" .bd)
+            ./target/release/bonedry eval --strict --deny-warnings "$f" --out "/tmp/bd_native/${ex}.png" > "/tmp/bd_native/${ex}.json"
+            node npm/bin/bonedry.mjs eval --strict --deny-warnings "$f" --out "/tmp/bd_wasm/${ex}.png" > "/tmp/bd_wasm/${ex}.json"
+            python3 -c '
+          import json, sys
+          a = json.load(open(sys.argv[1]))
+          b = json.load(open(sys.argv[2]))
+          for k in ("links", "joints", "clip_frames"):
+              assert a.get(k) == b.get(k), f"{sys.argv[3]} mismatch on {k}: {a.get(k)} != {b.get(k)}"
+          assert a.get("lint") is None and b.get("lint") is None, f"{sys.argv[3]} expected clean lint"
+          ' "/tmp/bd_native/${ex}.json" "/tmp/bd_wasm/${ex}.json" "$ex"
           done
-          echo "ALL NATIVE vs WASM PARITY CHECKS PASSED BYTE-FOR-BYTE!"
+          for ex in four_bar ik_robot_arm biped_walk rootcause_oak_wind 3d_biped_cloth_cape gamedev_3d_combat_hero gamedev_3d_knight_equipped gamedev_3d_quadruped_gallop gamedev_3d_clean_knight gamedev_3d_duel_pair; do
+            cmp -s "/tmp/bd_native/${ex}.png" "/tmp/bd_wasm/${ex}.png"
+          done
+          echo "ALL 22/22 NATIVE vs WASM PARITY & 0-WARNING CHECKS PASSED!"

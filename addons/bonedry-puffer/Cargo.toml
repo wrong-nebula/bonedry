@@ -7,6 +7,10 @@ license.workspace = true
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[features]
+default = ["capi"]
+capi = []
+
 [dependencies]
 bonedry-core = { workspace = true }
 bonedry-motion = { workspace = true }

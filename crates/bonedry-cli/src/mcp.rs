@@ -62,53 +62,10 @@ pub fn run_stdio_mcp() -> Result<(), String> {
     Ok(())
 }
 
+const TOOLS_LIST_JSON: &str = r#"{"tools":[{"name":"eval","description":"Evaluate 3D or 2D BoneDry-Pipe rigging/physics/kinematics/RL script transactionally (optional fused out=[.glb,.png,.telemetry.png,.spritesheet.png,.svg,.anim.svg,.bd2d.json,.spine.json,.godot2d.tscn,.unity2d.json,.puffer.py,.puffer2d.py,.mjcf,.urdf,.usda,.ue.glb,.godot.glb,.godot.tscn,.unity.glb]).","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"strict":{"type":"boolean","default":true},"deny_warnings":{"type":"boolean","default":false},"out":{"type":"array","items":{"type":"string"}}},"required":["code"]}},{"name":"inspect","description":"Read current rig links, exact mass/inertia, joints, closed loops, clips, checkpoints, and enabled addons.","inputSchema":{"type":"object","properties":{}}},{"name":"tx","description":"Instant O(1) CoW transactional state control.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["checkpoint","rollback","undo","reset"]},"tag":{"type":"string"}},"required":["action"]}},{"name":"export","description":"Export active rig and clip to .glb, .png, .telemetry.png, .puffer.py, .mjcf, .urdf, .usda, .ue.glb, .godot.glb, .godot.tscn, .godot2d.tscn, .unity.glb, .unity2d.json, or .spine.json. Accepts out=[...], paths=[...], or path=\"...\".","inputSchema":{"type":"object","properties":{"out":{"type":"array","items":{"type":"string"}},"paths":{"type":"array","items":{"type":"string"}},"path":{"type":"string"}}}}]}"#;
+
 pub fn tools_list_schema() -> Value {
-    json!({
-        "tools": [
-            {
-                "name": "eval",
-                "description": "Evaluate 3D or 2D BoneDry-Pipe rigging/physics/kinematics/RL script transactionally (optional fused out=[.glb,.png,.telemetry.png,.spritesheet.png,.svg,.anim.svg,.bd2d.json,.spine.json,.godot2d.tscn,.unity2d.json,.puffer.py,.puffer2d.py,.mjcf,.urdf,.usda,.ue.glb,.godot.glb,.unity.glb]). Supports 3D & 2D assemblies, load_svg, XPBD physics (simulate_2d), IK rigging, skinning, walk_cycle, secondary_chain, squash_stretch, policy_rollout/policy_blend, and strict swept-CCD lint.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "code": { "type": "string" },
-                        "strict": { "type": "boolean", "default": true },
-                        "out": { "type": "array", "items": { "type": "string" } }
-                    },
-                    "required": ["code"]
-                }
-            },
-            {
-                "name": "inspect",
-                "description": "Read current rig links, exact mass/inertia, joints, closed loops, clips, checkpoints, and enabled addons.",
-                "inputSchema": { "type": "object", "properties": {} }
-            },
-            {
-                "name": "tx",
-                "description": "Instant O(1) CoW transactional state control.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "action": { "type": "string", "enum": ["checkpoint", "rollback", "undo", "reset"] },
-                        "tag": { "type": "string" }
-                    },
-                    "required": ["action"]
-                }
-            },
-            {
-                "name": "export",
-                "description": "Export active rig and clip to .glb, .png (8-frame strip), .telemetry.png (12-frame RL sheet), .puffer.py (PufferLib C-ABI env), .mjcf, .urdf (+ loss report), .usda, .ue.glb, .godot.glb, or .unity.glb. Accepts out=[...], paths=[...], or path=\"...\".",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "out": { "type": "array", "items": { "type": "string" } },
-                        "paths": { "type": "array", "items": { "type": "string" } },
-                        "path": { "type": "string" }
-                    }
-                }
-            }
-        ]
-    })
+    serde_json::from_str(TOOLS_LIST_JSON).expect("valid static MCP tools schema")
 }
 
 pub fn handle_tool_call(engine: &mut BoneDryEngine, params: &Value) -> Result<Value, String> {
@@ -118,6 +75,8 @@ pub fn handle_tool_call(engine: &mut BoneDryEngine, params: &Value) -> Result<Va
         "eval" => {
             let code = args["code"].as_str().ok_or("eval requires 'code'")?;
             let strict = args["strict"].as_bool().unwrap_or(false);
+            let prev_deny = engine.deny_warnings;
+            engine.deny_warnings = args["deny_warnings"].as_bool().unwrap_or(false);
             let outs: Vec<PathBuf> = args["out"]
                 .as_array()
                 .map(|arr| {
@@ -126,7 +85,9 @@ pub fn handle_tool_call(engine: &mut BoneDryEngine, params: &Value) -> Result<Va
                         .collect()
                 })
                 .unwrap_or_default();
-            let out = engine.eval_script(code, strict, &outs, None)?;
+            let res = engine.eval_script(code, strict, &outs, None);
+            engine.deny_warnings = prev_deny;
+            let out = res?;
             serde_json::to_value(out).map_err(|e| e.to_string())
         }
         "inspect" => Ok(engine.inspect_json()),

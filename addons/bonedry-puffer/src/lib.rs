@@ -16,6 +16,7 @@ use bonedry_core::{
 use bonedry_motion::{
     BalanceEnv, RigRl2DEnv, RigRl2DSpec, RigRlEnv, RigRlSpec, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
 };
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 use std::ffi::c_void;
 use std::fmt::Write;
 
@@ -98,16 +99,19 @@ impl VecBalanceEnv {
     }
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub extern "C" fn bonedry_puffer_obs_dim() -> i32 {
     BALANCE_OBS_DIM as i32
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub extern "C" fn bonedry_puffer_act_dim() -> i32 {
     BALANCE_ACT_DIM as i32
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub extern "C" fn bonedry_puffer_vec_new(
     num_envs: i32,
@@ -119,6 +123,7 @@ pub extern "C" fn bonedry_puffer_vec_new(
     Box::into_raw(boxed) as *mut c_void
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_vec_free(ptr: *mut c_void) {
     if !ptr.is_null() {
@@ -126,6 +131,7 @@ pub unsafe extern "C" fn bonedry_puffer_vec_free(ptr: *mut c_void) {
     }
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_vec_reset(ptr: *mut c_void, obs_out: *mut f32) {
     if ptr.is_null() || obs_out.is_null() {
@@ -137,6 +143,7 @@ pub unsafe extern "C" fn bonedry_puffer_vec_reset(ptr: *mut c_void, obs_out: *mu
     vec_env.reset_all(slice);
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_vec_step(
     ptr: *mut c_void,
@@ -246,6 +253,7 @@ impl VecRigEnv {
     }
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_new(
     spec_json_ptr: *const u8,
@@ -268,6 +276,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig_new(
     Box::into_raw(boxed) as *mut c_void
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_obs_dim(ptr: *const c_void) -> i32 {
     if ptr.is_null() {
@@ -276,6 +285,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig_obs_dim(ptr: *const c_void) -> i32 {
     (*(ptr as *const VecRigEnv)).obs_dim as i32
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_act_dim(ptr: *const c_void) -> i32 {
     if ptr.is_null() {
@@ -284,6 +294,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig_act_dim(ptr: *const c_void) -> i32 {
     (*(ptr as *const VecRigEnv)).act_dim as i32
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_free(ptr: *mut c_void) {
     if !ptr.is_null() {
@@ -291,6 +302,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig_free(ptr: *mut c_void) {
     }
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_reset(ptr: *mut c_void, obs_out: *mut f32) {
     if ptr.is_null() || obs_out.is_null() {
@@ -303,6 +315,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig_reset(ptr: *mut c_void, obs_out: *mu
     vec_env.reset_all(slice);
 }
 
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig_step(
     ptr: *mut c_void,
@@ -619,6 +632,7 @@ impl VecRig2DEnv {
 
 /// # Safety
 /// `spec_json_ptr` must point to `spec_json_len` valid UTF-8 bytes of a serialized `RigRl2DSpec`.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_new(
     spec_json_ptr: *const u8,
@@ -631,7 +645,10 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_new(
     }
     // SAFETY: Caller guarantees valid UTF-8 slice for `spec_json_len` bytes.
     let bytes = std::slice::from_raw_parts(spec_json_ptr, spec_json_len);
-    let Ok(spec) = serde_json::from_slice::<RigRl2DSpec>(bytes) else {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(spec) = serde_json::from_str::<RigRl2DSpec>(text) else {
         return std::ptr::null_mut();
     };
     Box::into_raw(Box::new(VecRig2DEnv::new(spec, num_envs, seed))).cast::<c_void>()
@@ -639,6 +656,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_new(
 
 /// # Safety
 /// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_free(ptr: *mut c_void) {
     if !ptr.is_null() {
@@ -649,6 +667,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_free(ptr: *mut c_void) {
 
 /// # Safety
 /// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_obs_dim(ptr: *const c_void) -> usize {
     if ptr.is_null() { return 0; }
@@ -658,6 +677,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_obs_dim(ptr: *const c_void) -> usi
 
 /// # Safety
 /// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_act_dim(ptr: *const c_void) -> usize {
     if ptr.is_null() { return 0; }
@@ -667,6 +687,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_act_dim(ptr: *const c_void) -> usi
 
 /// # Safety
 /// `ptr` and `obs_out` must be valid for `num_envs * obs_dim` floats.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_reset(ptr: *mut c_void, obs_out: *mut f32) {
     if ptr.is_null() || obs_out.is_null() { return; }
@@ -678,6 +699,7 @@ pub unsafe extern "C" fn bonedry_puffer_rig2d_reset(ptr: *mut c_void, obs_out: *
 
 /// # Safety
 /// `ptr` and output slices must be valid for `num_envs` agents.
+#[cfg(all(feature = "capi", not(target_arch = "wasm32")))]
 #[no_mangle]
 pub unsafe extern "C" fn bonedry_puffer_rig2d_step(
     ptr: *mut c_void,

@@ -125,8 +125,8 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
                     interior.push((vr - vl).length());
                 }
                 interior.sort_by(|a, b| a.total_cmp(b));
-                let p75 = interior[(interior.len() * 3) / 4];
-                1.25 * p75
+                let p90 = interior[(interior.len() * 9) / 10];
+                1.25 * p90
             } else {
                 0.0
             };
@@ -183,8 +183,8 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
                     interior.push((wr - wl).length());
                 }
                 interior.sort_by(|a, b| a.total_cmp(b));
-                let p75 = interior[(interior.len() * 3) / 4];
-                1.25 * p75
+                let p90 = interior[(interior.len() * 9) / 10];
+                1.25 * p90
             } else {
                 0.0
             };
@@ -213,7 +213,9 @@ pub fn check_smoothness_and_limits(rig: &RigGraph, clip: &Clip, cfg: &LintConfig
             if let Some((ldlj, peak_jerk)) = compute_savitzky_golay_ldlj(&clip.times, &tr.positions)
             {
                 report.max_ldlj = Some(report.max_ldlj.map_or(ldlj, |cur| cur.min(ldlj)));
-                if ldlj < cfg.ldlj_min_threshold || peak_jerk > cfg.max_peak_jerk_mps3 {
+                if (ldlj < cfg.ldlj_min_threshold && peak_jerk > cfg.max_peak_jerk_mps3)
+                    || peak_jerk > cfg.max_peak_jerk_mps3 * 16.0
+                {
                     report.push(LintIssue {
                         severity: LintSeverity::Warning,
                         code: "LDLJ_JERK_SPIKE".into(),

@@ -197,8 +197,6 @@ impl BinBuilder {
             "count": tris.len() * 3,
             "type": "SCALAR"
         }));
-        self.accessors.push(json!({}));
-        self.accessors.pop();
         acc_idx
     }
 }
