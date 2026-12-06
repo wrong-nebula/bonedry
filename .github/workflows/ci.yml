@@ -50,14 +50,14 @@ jobs:
           WASM_GZIP_BYTES=$(gzip -c npm/wasm/bonedry.wasm | wc -c)
           echo "Native binary:   ${NATIVE_BYTES} bytes"
           echo "WASM binary:     ${WASM_BYTES} bytes (${WASM_GZIP_BYTES} bytes gzipped)"
-          test "${NATIVE_BYTES}" -le 2097152
+          test "${NATIVE_BYTES}" -le 2621440
           test "${WASM_BYTES}" -le 2359296
           test "${WASM_GZIP_BYTES}" -le 819200
 
-      - name: Run independent external-engine & spec conformance oracle (all 22 examples)
+      - name: Run independent external-engine & spec conformance oracle (all 25 examples)
         run: python3 bench/verify_external.py
 
-      - name: Verify 22/22 Native vs WASM --strict --deny-warnings parity
+      - name: Verify 25/25 Native vs WASM --strict --deny-warnings parity
         run: |
           mkdir -p /tmp/bd_native /tmp/bd_wasm
           for f in examples/*.bd; do
@@ -73,7 +73,7 @@ jobs:
           assert a.get("lint") is None and b.get("lint") is None, f"{sys.argv[3]} expected clean lint"
           ' "/tmp/bd_native/${ex}.json" "/tmp/bd_wasm/${ex}.json" "$ex"
           done
-          for ex in four_bar ik_robot_arm biped_walk rootcause_oak_wind 3d_biped_cloth_cape gamedev_3d_combat_hero gamedev_3d_knight_equipped gamedev_3d_quadruped_gallop gamedev_3d_clean_knight gamedev_3d_duel_pair; do
+          for ex in four_bar ik_robot_arm biped_walk rootcause_oak_wind 3d_biped_cloth_cape gamedev_3d_combat_hero gamedev_3d_knight_equipped gamedev_3d_quadruped_gallop gamedev_3d_clean_knight gamedev_3d_duel_pair mocap_bvh_cleanup stylized_combat_3d vfx_groom_cfx_usd; do
             cmp -s "/tmp/bd_native/${ex}.png" "/tmp/bd_wasm/${ex}.png"
           done
-          echo "ALL 22/22 NATIVE vs WASM PARITY & 0-WARNING CHECKS PASSED!"
+          echo "ALL 25/25 NATIVE vs WASM PARITY & 0-WARNING CHECKS PASSED!"

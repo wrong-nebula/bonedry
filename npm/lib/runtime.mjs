@@ -42,10 +42,10 @@ export async function createBoneDryWasm(wasmPath) {
     }
   }
 
-  /** Automatically mount any local files referenced by `load`/`load_svg`/`load_anim`/`policy_*` in BoneDry-Pipe code. */
+  /** Automatically mount any local files referenced by `load`/`load_svg`/`load_anim`/`load_bvh`/`policy_*` in BoneDry-Pipe code. */
   function autoMountFromCode(code, baseDir = process.cwd()) {
     const re =
-      /\b(?:(?:load|load_svg|load_anim|policy_rollout|policy_blend)\s*\(\s*"([^"]+)"|(?:path|policy)\s*=\s*"([^"]+)")/g;
+      /\b(?:(?:load|load_svg|load_anim|load_bvh|policy_rollout|policy_blend)\s*\(\s*"([^"]+)"|(?:path|policy)\s*=\s*"([^"]+)")/g;
     let m;
     while ((m = re.exec(code)) !== null) {
       const refPath = m[1] || m[2];
