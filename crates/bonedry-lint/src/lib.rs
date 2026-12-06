@@ -1,4 +1,5 @@
 pub mod bvh;
+pub mod d2;
 pub mod hygiene;
 pub mod organic;
 pub mod smoothness;
@@ -84,6 +85,7 @@ pub fn lint_rig_and_clip(
 }
 
 pub use bvh::{mesh_min_distance, MeshBvh, MeshDistanceResult};
+pub use d2::{check_swept_collisions_2d, lint_rig_and_clip_2d};
 pub use hygiene::repair_quat_hemisphere;
 pub use organic::check_organic_and_skinning;
 pub use smoothness::compute_savitzky_golay_ldlj;

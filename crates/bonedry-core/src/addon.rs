@@ -1,4 +1,5 @@
 use crate::clip::Clip;
+use crate::d2::{Clip2D, Rig2D};
 use crate::math::Vec3;
 use crate::rig::{LinkId, RigGraph};
 use serde::{Deserialize, Serialize};
@@ -105,11 +106,33 @@ pub struct ExportContext<'a> {
     pub requested_path: PathBuf,
 }
 
+/// Export context for 2D rigs and clips.
+pub struct ExportContext2D<'a> {
+    pub rig: &'a Rig2D,
+    pub clip: Option<&'a Clip2D>,
+    pub lint: Option<&'a LintReport>,
+    pub requested_path: PathBuf,
+}
+
 pub trait ExporterAddon: Send + Sync {
     fn id(&self) -> &str;
-    /// File suffixes handled by this exporter (e.g., `[".mjcf", ".xml"]` or `[".ue.glb"]`).
+    /// File suffixes handled by this exporter for 3D rigs (e.g., `[".mjcf", ".xml"]` or `[".ue.glb"]`).
     fn extensions(&self) -> &[&str];
     fn export(&self, ctx: &ExportContext<'_>) -> Result<Vec<ExportArtifact>, String>;
+
+    /// File suffixes handled by this exporter for 2D rigs (e.g., `[".spine.json"]`, `[".godot2d.tscn"]`).
+    fn extensions_2d(&self) -> &[&str] {
+        &[]
+    }
+
+    /// Export a 2D rig/clip. Default implementation returns an unsupported error.
+    fn export_2d(&self, ctx: &ExportContext2D<'_>) -> Result<Vec<ExportArtifact>, String> {
+        Err(format!(
+            "exporter '{}' does not support 2D export for '{}'",
+            self.id(),
+            ctx.requested_path.display()
+        ))
+    }
 }
 
 pub trait RigProfileAddon: Send + Sync {
@@ -121,6 +144,10 @@ pub trait RigProfileAddon: Send + Sync {
 pub trait LintRuleAddon: Send + Sync {
     fn id(&self) -> &str;
     fn check(&self, rig: &RigGraph, clip: Option<&Clip>) -> LintReport;
+
+    fn check_2d(&self, _rig: &Rig2D, _clip: Option<&Clip2D>) -> LintReport {
+        LintReport::default()
+    }
 }
 
 /// Top-level Forma-style addon trait implemented by `bonedry-robotics`, `bonedry-ue`, etc.

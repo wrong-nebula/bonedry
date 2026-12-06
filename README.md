@@ -101,7 +101,21 @@ python3 rl/train_puffer_rig.py --env-py examples/forma_planner/arm.puffer.py --o
   - First-class `bonedry mcp` stdio JSON-RPC 2.0 compatibility with Forma's cross-engine [Goal Planner](https://github.com/wrong-nebula/forma/blob/main/examples/goal-planner/README.md) (`initialize`, `ping`, `tools/list`, `tx`, `eval(strict=true, out=[...])`, and Forma-style `export(path=...)`), preserving flat uniquely named rigid link tracks and `UCX_*` hulls for HullYeah / Jolteon / `rigid-stack`.
   - Includes a ready-to-run Goal Planner request ([`examples/forma_planner/goal_planner_request.json`](examples/forma_planner/goal_planner_request.json)) and an installable agent skill ([`SKILL.md`](SKILL.md)).
 
-- **Modular Core + 6 Engine/Simulation/RL Addons:** Canonical Z-up MJCF-superset IR exports cleanly to glTF 2.0 (`.glb` with `skins` & `UCX_*`), **MuJoCo (`.mjcf`)**, **ROS 2 (`.urdf` + explicit `*.export_loss_report.json`)**, **PufferLib (`.puffer.py` + C-ABI `cdylib`)**, **OpenUSD (`.usda` `UsdPhysics` + `mjcPhysics` + `UsdSkel`)**, **Unreal Engine 5 (`.ue.glb` / `.ue.usda` cm + retarget map)**, **Godot 4 (`.godot.glb` + `.bonemap.tres`)**, and **Unity (`.unity.glb` + `.unity_avatar.json`)**.
+- **First-Class 2D Physics, IK, Skinning & Animation (`d2`):**
+  - Polymorphic `BoneDry-Pipe` 2D pipelines (`assembly_2d()`, `load_svg()`, `biped_2d()`, `quadruped_2d()`, `ragdoll_2d()`, `car_2d()`, `plant_2d()`) in canonical right-handed **Y-up** meters (or `units("px", ppu=100)`), reusing `joint`, `loop_connect`, `gear_couple`, `animate`, `actuate`, `ik_track`, `walk_cycle`, `secondary_chain`, `simulate`, `smooth`, `avoid_collisions`, and `lint`.
+  - **2D XPBD Physics & Collision:** Revolute (with `max_torque` motor clamping), prismatic, weld, distance, wheel suspension, gear couplers, SAT/GJK/EPA + ghost-vertex-clamped `EdgeChain` contacts, and closed-loop 2D linkages (`< 1e-4 m` residual).
+  - **2D IK & Skinning:** Analytic 2-bone IK (softness + stretch), FABRIK, simultaneous multi-effector 2D SDLS Jacobian IK, 2D path IK, biharmonic/heat-diffusion weighted 2D mesh skinning (`bind_skin` with CoR / Dual-Complex / LBS), and SVG vector import (`M/L/H/V/C/S/Q/T/A/Z` + `<g>` style/transform inheritance).
+  - **2D Rendering & Game-Engine Exporters:** Zero-GPU 2×2-SSAA 8-frame `.png` contact sheets (with HUD timestamps, rotating wheel rims, and live IK crosshairs), 1600×1120 2D `.telemetry.png` sheets, transparent `.spritesheet.png` + `.atlas.json`, crisp `.svg` & SMIL-animated `.anim.svg` (including deformed `SkinnedMesh2D` points), **Spine 4.2 (`.spine.json`)**, **Godot 4 2D (`.godot2d.tscn` `Skeleton2D` + weighted `Polygon2D` + `SkeletonModificationStack2D`)**, **Unity 2D (`.unity2d.json`)**, **PufferLib 2D (`.puffer2d.py` at `2.51M` raw C-ABI steps/sec, trained `48 KB` PPO policy `4.7% → 82.8%` via [`rl/train_puffer_2d.py`](rl/train_puffer_2d.py))**, `.bd2d.json`, and 2D↔3D `extrude_3d` / `project_2d` bridges.
+
+<p align="center">
+  <img src="assets/readme_2d_svg_character.png" alt="BoneDry 2D SVG Vector Import, CoR Skinning, 2-Bone IK & Secondary Scarf rendered in pure Rust" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/readme_2d_arm_rl.telemetry.png" alt="BoneDry 2D PufferLib RL Policy Rollout & 1600x1120 Telemetry Sheet (2.51M raw C-ABI SPS)" width="100%" />
+</p>
+
+- **Modular Core + 7 Engine/Simulation/RL Addons:** Canonical Z-up (3D) & Y-up (2D) IR exports cleanly to glTF 2.0 (`.glb` with `skins` & `UCX_*`), **MuJoCo (`.mjcf`)**, **ROS 2 (`.urdf` + explicit `*.export_loss_report.json`)**, **PufferLib (`.puffer.py` / `.puffer2d.py` + C-ABI `cdylib`)**, **OpenUSD (`.usda` `UsdPhysics` + `mjcPhysics` + `UsdSkel`)**, **Unreal Engine 5 (`.ue.glb` / `.ue.usda` cm + retarget map)**, **Godot 4 (`.godot.glb` + `.bonemap.tres` + `.godot2d.tscn`)**, **Unity (`.unity.glb` + `.unity_avatar.json` + `.unity2d.json`)**, and **Spine 4.2 (`.spine.json`)**.
 
 ---
 
@@ -237,8 +251,9 @@ const { result, artifacts } = await evalPipe(
 | **Addon** | [`addons/bonedry-puffer`](addons/bonedry-puffer) | PufferLib native Rust C-ABI `cdylib` vectorized RL env (`3.9M` SPS) + `.puffer.py` exporter & pure-Rust `.bdpol.json` MLP rollout bridge |
 | **Addon** | [`addons/bonedry-usd`](addons/bonedry-usd) | OpenUSD `.usda` (`UsdPhysics` + `mjcPhysics` for Isaac Lab / Newton + `UsdSkel` + `convexHull` UCX) |
 | **Addon** | [`addons/bonedry-ue`](addons/bonedry-ue) | Unreal Engine 5 `.ue.glb` & `.ue.usda` (cm `UsdSkel`), auto swing–twist baking, Mannequin retarget map |
-| **Addon** | [`addons/bonedry-godot`](addons/bonedry-godot) | Godot 4 `.godot.glb` + native `SkeletonProfileHumanoid` `.bonemap.tres` |
-| **Addon** | [`addons/bonedry-unity`](addons/bonedry-unity) | Unity `.unity.glb` + `.unity_avatar.json` (`HumanBodyBones` & root-motion metadata) |
+| **Addon** | [`addons/bonedry-godot`](addons/bonedry-godot) | Godot 4 3D `.godot.glb` + `.bonemap.tres`, and 2D `.godot2d.tscn` (`Skeleton2D`, weighted `Polygon2D`, `SkeletonModificationStack2D`) |
+| **Addon** | [`addons/bonedry-unity`](addons/bonedry-unity) | Unity 3D `.unity.glb` + `.unity_avatar.json`, and 2D `.unity2d.json` |
+| **Addon** | [`addons/bonedry-spine`](addons/bonedry-spine) | Spine 4.2 `.spine.json` (bones, slots, weighted meshes, dedicated animated IK target bones, draw-order timelines) |
 
 Build a minimal core-only binary (excluding all engine/robotics addons) with `cargo build --release -p bonedry-cli --no-default-features`.
 
@@ -246,7 +261,8 @@ Build a minimal core-only binary (excluding all engine/robotics addons) with `ca
 
 ## Documentation, Examples & Sibling Ecosystem
 
-- **Examples:** [`examples/four_bar.bd`](examples/four_bar.bd) · [`examples/ik_robot_arm.bd`](examples/ik_robot_arm.bd) · [`examples/biped_walk.bd`](examples/biped_walk.bd) · [`examples/rootcause_oak_wind.bd`](examples/rootcause_oak_wind.bd)
+- **3D Examples:** [`examples/four_bar.bd`](examples/four_bar.bd) · [`examples/ik_robot_arm.bd`](examples/ik_robot_arm.bd) · [`examples/biped_walk.bd`](examples/biped_walk.bd) · [`examples/rootcause_oak_wind.bd`](examples/rootcause_oak_wind.bd)
+- **2D Examples:** [`examples/2d_biped_walk.bd`](examples/2d_biped_walk.bd) · [`examples/2d_svg_character.bd`](examples/2d_svg_character.bd) · [`examples/2d_arm_rl.bd`](examples/2d_arm_rl.bd) · [`examples/2d_four_bar.bd`](examples/2d_four_bar.bd) · [`examples/2d_ragdoll_physics.bd`](examples/2d_ragdoll_physics.bd) · [`examples/2d_ik_arm.bd`](examples/2d_ik_arm.bd) · [`examples/2d_car_suspension.bd`](examples/2d_car_suspension.bd)
 - **Architecture, DSL Spec & Addon Contracts:** [`docs/architecture.md`](docs/architecture.md)
 - **Landscape, Pipelines, Formats & Architecture Research:** [`docs/research/headless_rigging_kinematics_deep_research.md`](docs/research/headless_rigging_kinematics_deep_research.md)
 - **Implementation-Grade Algorithmic Deep Dive:** [`docs/research/kinematics_rigging_algorithms_deep_dive.md`](docs/research/kinematics_rigging_algorithms_deep_dive.md)

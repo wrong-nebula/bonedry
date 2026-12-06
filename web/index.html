@@ -333,6 +333,35 @@
       transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
     }
 
+    .view-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 2px;
+    }
+
+    .view-tab {
+      height: 24px;
+      padding: 0 9px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .view-tab.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
     .viewport-stage img.swapping {
       opacity: 0.72;
       filter: blur(2px);
@@ -563,21 +592,30 @@
 
     <div class="toolbar">
       <select id="presetSelect" aria-label="Select rigging preset">
-        <option value="four_bar">4-Bar Closed-Loop XPBD</option>
-        <option value="ik_arm">SDLS 3-DOF Robot Arm</option>
-        <option value="biped">Organic Biped Walk (GVB + CoR)</option>
-        <option value="oak">RootCause Oak Wind Sway</option>
-        <option value="collision">Swept CCD Collision Lint</option>
+        <optgroup label="2D Physics, IK &amp; Skinning">
+          <option value="d2_biped">2D Biped Walk + Draped Cape</option>
+          <option value="d2_four_bar">2D 4-Bar Closed-Loop XPBD</option>
+          <option value="d2_ragdoll">2D Ragdoll Physics Drop</option>
+          <option value="d2_ik_arm">2D SDLS IK Robotic Arm</option>
+          <option value="d2_car">2D Car Suspension &amp; Sloped Terrain</option>
+        </optgroup>
+        <optgroup label="3D Mechanical, Organic &amp; Robotics">
+          <option value="four_bar" selected>3D 4-Bar Closed-Loop XPBD</option>
+          <option value="ik_arm">3D SDLS 3-DOF Robot Arm</option>
+          <option value="biped">3D Organic Biped Walk (GVB + CoR)</option>
+          <option value="oak">3D RootCause Oak Wind Sway</option>
+          <option value="collision">3D Swept CCD Collision Lint</option>
+        </optgroup>
       </select>
 
-      <label class="btn" title="Mount a Forma or Hullyeah .glb (including UCX_* hulls)">
+      <label class="btn" title="Mount a Forma/Hullyeah .glb or 2D .svg vector asset">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
           <polyline points="17 8 12 3 7 8" />
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
-        Mount .glb
-        <input id="glbUpload" type="file" accept=".glb" />
+        Mount .glb / .svg
+        <input id="glbUpload" type="file" accept=".glb,.svg" />
       </label>
 
       <button id="runBtn" class="primary" disabled>
@@ -594,7 +632,7 @@
     <section class="pane" aria-label="BoneDry-Pipe script editor">
       <div class="pane-head">
         <span>BoneDry-Pipe Script</span>
-        <span class="pane-head-meta" id="mountedLabel">Z-up · meters · degrees · drop .glb anywhere</span>
+        <span class="pane-head-meta" id="mountedLabel">3D Z-up / 2D Y-up · meters · degrees · drop .glb or .svg anywhere</span>
       </div>
       <div class="editor-shell">
         <div class="gutter" id="gutter" aria-hidden="true">1</div>
@@ -604,48 +642,79 @@
 
     <section class="pane" aria-label="Preview and export">
       <div class="pane-head">
-        <span>8-Frame Contact Sheet</span>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="previewTitle">8-Frame Contact Sheet</span>
+          <div class="view-tabs" id="viewTabs" style="display:none" role="tablist" aria-label="2D preview mode">
+            <button type="button" class="view-tab active" data-view="png" role="tab" aria-selected="true">8-Frame .png</button>
+            <button type="button" class="view-tab" data-view="svg" role="tab" aria-selected="false">Live .anim.svg</button>
+          </div>
+        </div>
         <span class="pane-head-meta" id="timingLabel">Waiting for kernel…</span>
       </div>
 
       <div class="workspace">
         <div class="viewport-stage">
-          <img id="previewImg" alt="8-frame isometric BoneDry contact sheet preview" />
+          <img id="previewImg" alt="8-frame BoneDry contact sheet preview" />
+          <img id="previewSvg" alt="Live animated 2D vector preview" style="display:none" />
         </div>
 
         <div class="telemetry-grid" id="statsBar" aria-live="polite"></div>
 
         <div class="export-row">
           <div class="export-group" id="exportBar">
-            <button class="export-btn" data-ext="png" disabled>
+            <button class="export-btn" data-ext="png" data-dim="both" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .png
             </button>
-            <button class="export-btn" data-ext="glb" disabled>
+            <button class="export-btn" data-ext="anim.svg" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .anim.svg
+            </button>
+            <button class="export-btn" data-ext="spritesheet.png" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .spritesheet.png
+            </button>
+            <button class="export-btn" data-ext="spine.json" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .spine.json
+            </button>
+            <button class="export-btn" data-ext="godot2d.tscn" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .godot2d.tscn
+            </button>
+            <button class="export-btn" data-ext="unity2d.json" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .unity2d.json
+            </button>
+            <button class="export-btn" data-ext="bd2d.json" data-dim="2d" style="display:none" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              .bd2d.json
+            </button>
+            <button class="export-btn" data-ext="glb" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .glb
             </button>
-            <button class="export-btn" data-ext="mjcf" disabled>
+            <button class="export-btn" data-ext="mjcf" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .mjcf
             </button>
-            <button class="export-btn" data-ext="urdf" disabled>
+            <button class="export-btn" data-ext="urdf" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .urdf
             </button>
-            <button class="export-btn" data-ext="usda" disabled>
+            <button class="export-btn" data-ext="usda" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .usda
             </button>
-            <button class="export-btn" data-ext="ue.glb" disabled>
+            <button class="export-btn" data-ext="ue.glb" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .ue.glb
             </button>
-            <button class="export-btn" data-ext="godot.glb" disabled>
+            <button class="export-btn" data-ext="godot.glb" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .godot.glb
             </button>
-            <button class="export-btn" data-ext="unity.glb" disabled>
+            <button class="export-btn" data-ext="unity.glb" data-dim="3d" disabled>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               .unity.glb
             </button>
@@ -664,14 +733,73 @@
   </main>
 
   <div class="drop-overlay" id="dropOverlay" aria-hidden="true">
-    <p>Drop a Forma or Hullyeah .glb assembly</p>
-    <span>UCX_* convex hulls &amp; *_LOD meshes are attached automatically</span>
+    <p>Drop a 3D .glb assembly or 2D .svg vector file</p>
+    <span>UCX_* convex hulls &amp; SVG vector layers are imported automatically</span>
   </div>
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
   <script type="module">
     const PRESETS = {
+      d2_biped: `// 2D side-view biped with C2 quintic 2-bone IK walk cycle & draped secondary cape
+rig = biped_2d("hero_2d", height=1.75)
+
+clip = rig
+  | animate(name="walk", duration=1.0, fps=30, loop=true)
+  | walk_cycle(speed=1.4, stride=0.68, step_height=0.11, bounce=0.04)
+  | secondary_chain(links=["cape_1", "cape_2"], stiffness=24, damping=4.0)
+  | lint(swept_collision=false, foot_slide=true)`,
+
+      d2_four_bar: `// Exact 2D 5-12-13 Grashof closed-loop 4-bar crank-rocker linkage solved via SE(2) XPBD
+asm = assembly_2d()
+  | part_rect("ground", size=(0.34, 0.04), at=(0.12, 0.02), static=true, z_order=0, color=(0.25, 0.28, 0.34))
+  | part_rect("crank", size=(0.024, 0.10), at=(0.0, 0.09), z_order=2, color=(0.88, 0.36, 0.16))
+  | part_rect("coupler", size=(0.26, 0.022), at=(0.12, 0.19), angle=22.619865, z_order=3, color=(0.24, 0.62, 0.85))
+  | part_rect("rocker", size=(0.024, 0.20), at=(0.24, 0.14), z_order=1, color=(0.32, 0.76, 0.42))
+
+rig = asm
+  | rig_2d(root="ground", name="four_bar_2d", density=120, gravity=(0, 0))
+  | joint("j_crank", parent="ground", child="crank", type="revolute", at=(0.0, 0.04))
+  | joint("j_coupler", parent="crank", child="coupler", type="revolute", at=(0.0, 0.14))
+  | joint("j_rocker", parent="ground", child="rocker", type="revolute", at=(0.24, 0.04))
+  | loop_pin("close_loop", a="coupler", b="rocker", at=(0.24, 0.24))
+
+clip = rig
+  | animate(name="crank_cycle_2d", duration=2.0, fps=30, loop=true)
+  | actuate("j_crank", from=0, to=360, continuous=true)
+  | lint(swept_collision=false)`,
+
+      d2_ragdoll: `// 2D articulated ragdoll drop & bounce under 2D XPBD gravity + angular joint limits
+rig = ragdoll_2d("stunt_doll", height=1.7)
+  | ground_plane(y=0.0, friction=0.85, restitution=0.12)
+
+clip = rig
+  | animate(name="ragdoll_drop", duration=1.8, fps=60, loop=false)
+  | simulate(gravity=(0, -9.81), substeps=12, impulses=[("torso", (4.0, 2.0))], restitution=0.15)
+  | lint(swept_collision=false)`,
+
+      d2_ik_arm: `// 2D Articulated 3-Bone Arm tracking a closed 2D loop via SDLS Jacobian IK
+rig = skeleton_2d("arm_2d")
+  | bone("base", head=(0.0, 0.0), tail=(0.0, 0.12), z_order=0, radius=0.04, color=(0.24, 0.28, 0.34))
+  | bone("upper", parent="base", head=(0.0, 0.12), tail=(0.0, 0.42), z_order=1, radius=0.028, color=(0.86, 0.56, 0.18))
+  | bone("forearm", parent="upper", head=(0.0, 0.42), tail=(0.28, 0.42), z_order=2, radius=0.024, color=(0.24, 0.58, 0.84))
+  | bone("hand", parent="forearm", head=(0.28, 0.42), tail=(0.42, 0.42), z_order=3, radius=0.020, color=(0.82, 0.26, 0.22))
+
+clip = rig
+  | animate(name="reach_2d", duration=2.0, fps=30, loop=true)
+  | ik_track("hand", path=[(0.40, 0.38), (0.30, 0.56), (0.22, 0.26), (0.40, 0.38)], solver="sdls")
+  | smooth(halflife=0.05)
+  | lint(swept_collision=false)`,
+
+      d2_car: `// 2D spring-damped car driving over sloped edge-chain terrain with spoke-rim wheels
+rig = car_2d("buggy_2d")
+  | ground_plane(y=0.0, friction=0.9, restitution=0.05)
+
+clip = rig
+  | animate(name="drive", duration=2.0, fps=30, loop=false)
+  | simulate(gravity=(0, -9.81), substeps=12, impulses=[("chassis", (35.0, 0.0))])
+  | lint(swept_collision=false)`,
+
       four_bar: `// Exact 5-12-13 Grashof closed-loop 4-bar crank-rocker linkage (s+l = 0.36 < p+q = 0.44)
 asm = assembly()
   | part_box("ground", size=(0.32, 0.04, 0.04), at=(0.12, 0, 0.02), color=(0.25, 0.28, 0.34))
@@ -753,6 +881,10 @@ clip = rig
     const presetSelect = document.getElementById("presetSelect");
     const runBtn = document.getElementById("runBtn");
     const previewImg = document.getElementById("previewImg");
+    const previewSvg = document.getElementById("previewSvg");
+    const previewTitle = document.getElementById("previewTitle");
+    const viewTabs = document.getElementById("viewTabs");
+    const viewTabBtns = [...document.querySelectorAll("#viewTabs .view-tab")];
     const statsBar = document.getElementById("statsBar");
     const consoleEl = document.getElementById("console");
     const timingLabel = document.getElementById("timingLabel");
@@ -803,6 +935,31 @@ clip = rig
     let wasm = null;
     let lastPngUrl = null;
     let lastPngBytes = null;
+    let lastSvgUrl = null;
+    let lastSvgBytes = null;
+    let activeView = "png";
+
+    function setActiveView(view) {
+      activeView = view;
+      viewTabBtns.forEach((b) => {
+        const on = b.dataset.view === view;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      if (view === "svg" && lastSvgUrl) {
+        previewImg.style.display = "none";
+        previewSvg.style.display = "block";
+        previewTitle.textContent = "Live Animated SVG";
+      } else {
+        previewSvg.style.display = "none";
+        previewImg.style.display = "block";
+        previewTitle.textContent = "8-Frame Contact Sheet";
+      }
+    }
+
+    viewTabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => setActiveView(btn.dataset.view));
+    });
 
     async function initWasm() {
       const resp = await fetch("../npm/wasm/bonedry.wasm");
@@ -862,15 +1019,16 @@ clip = rig
       if (!wasm) return;
       if (animateSwap) previewImg.classList.add("swapping");
 
+      const is2d = /\b(assembly_2d|skeleton_2d|biped_2d|quadruped_2d|ragdoll_2d|car_2d|plant_2d|load_svg|project_2d)\s*\(/.test(editor.value);
       const t0 = performance.now();
       const { resp, artifacts } = wasm.callJson({
         cmd: "eval",
         code: editor.value,
         strict: false,
-        out: ["preview.png"],
+        out: is2d ? ["preview.png", "preview.anim.svg"] : ["preview.png"],
       });
       const dt = (performance.now() - t0).toFixed(1);
-      timingLabel.textContent = `Eval + 8f render · ${dt} ms`;
+      timingLabel.textContent = is2d ? `Eval + 8f PNG + anim.svg · ${dt} ms` : `Eval + 8f render · ${dt} ms`;
 
       if (!resp.ok) {
         statsBar.innerHTML = metricCard("Status", "Eval error", "err");
@@ -907,7 +1065,24 @@ clip = rig
           requestAnimationFrame(() => previewImg.classList.remove("swapping"));
         }
       }
-      exportBtns.forEach((b) => (b.disabled = false));
+      const svgArt = artifacts.find((a) => a.path.endsWith(".anim.svg"));
+      if (svgArt) {
+        if (lastSvgUrl) URL.revokeObjectURL(lastSvgUrl);
+        lastSvgBytes = svgArt.bytes;
+        lastSvgUrl = URL.createObjectURL(new Blob([svgArt.bytes], { type: "image/svg+xml" }));
+        previewSvg.src = lastSvgUrl;
+        viewTabs.style.display = "inline-flex";
+        setActiveView(activeView);
+      } else {
+        viewTabs.style.display = "none";
+        setActiveView("png");
+      }
+      exportBtns.forEach((b) => {
+        const d = b.dataset.dim || "3d";
+        const show = d === "both" || (is2d ? d === "2d" : d === "3d");
+        b.style.display = show ? "" : "none";
+        b.disabled = false;
+      });
     }
 
     function downloadBytes(filename, bytes) {
@@ -967,20 +1142,25 @@ clip = rig
       }
     });
 
-    async function mountGlbFile(file) {
+    async function mountUploadedFile(file) {
       if (!file || !wasm) return;
       const u8 = new Uint8Array(await file.arrayBuffer());
       wasm.mountFile(file.name, u8);
       wasm.mountFile("-", u8);
       const kb = (u8.length / 1024).toFixed(1);
       mountedLabel.textContent = `VFS: ${file.name} (${kb} KB)`;
-      editor.value = `// Mounted Forma / Hullyeah GLB: ${file.name}\nasm = load("${file.name}")\nrig = asm | rig_from_parts(name="imported_rig")\nclip = rig | animate(name="preview", duration=2.0, fps=30, loop=true) | turntable(turns=1, axis=z)`;
+      if (file.name.toLowerCase().endsWith(".svg")) {
+        editor.value = `// Mounted 2D SVG Vector Asset: ${file.name}\nasm = load_svg("${file.name}", ppu=100)\nrig = asm | rig_from_parts(name="imported_svg_2d")\nclip = rig | animate(name="preview", duration=1.5, fps=30, loop=true) | lint(swept_collision=false)`;
+        toast("Mounted SVG in WASM VFS", `${file.name} · ${kb} KB`);
+      } else {
+        editor.value = `// Mounted Forma / Hullyeah GLB: ${file.name}\nasm = load("${file.name}")\nrig = asm | rig_from_parts(name="imported_rig")\nclip = rig | animate(name="preview", duration=2.0, fps=30, loop=true) | turntable(turns=1, axis=z)`;
+        toast("Mounted GLB in WASM VFS", `${file.name} · ${kb} KB`);
+      }
       syncGutter();
       runEval({ animateSwap: true });
-      toast("Mounted GLB in WASM VFS", `${file.name} · ${kb} KB`);
     }
 
-    glbUpload.addEventListener("change", (e) => mountGlbFile(e.target.files?.[0]));
+    glbUpload.addEventListener("change", (e) => mountUploadedFile(e.target.files?.[0]));
 
     let dragDepth = 0;
     window.addEventListener("dragenter", (e) => {
@@ -997,8 +1177,11 @@ clip = rig
       e.preventDefault();
       dragDepth = 0;
       dropOverlay.classList.remove("visible");
-      const file = [...(e.dataTransfer?.files || [])].find((f) => f.name.toLowerCase().endsWith(".glb"));
-      if (file) mountGlbFile(file);
+      const file = [...(e.dataTransfer?.files || [])].find((f) => {
+        const low = f.name.toLowerCase();
+        return low.endsWith(".glb") || low.endsWith(".svg");
+      });
+      if (file) mountUploadedFile(file);
     });
 
     initWasm().catch((err) => {

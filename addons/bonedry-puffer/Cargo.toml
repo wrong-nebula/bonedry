@@ -10,3 +10,4 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 bonedry-core = { workspace = true }
 bonedry-motion = { workspace = true }
+serde_json = { workspace = true }

@@ -1,22 +1,26 @@
+use crate::engine_2d::{eval_call_2d, finalize_clip_builder_2d, is_2d_call};
 use bonedry_bind::{
     bake_twist_bones, bind_geodesic_voxel, bind_rigid_assembly, build_rootcause_tree_rig,
-    build_standard_biped_rig, recompute_rig_inertia, GvbConfig, PartInput, TwistBakeSpec,
+    build_standard_biped_rig, recompute_rig_inertia, GvbConfig, PartInput, PartInput2D,
+    TwistBakeSpec,
 };
 use bonedry_core::dsl::{parse_program, Arg, CallExpr, PipeExpr, Stmt, Value};
 use bonedry_core::{
-    Axis, Clip, DeformMode, EqualityConstraint, ExportArtifact, ExportContext, JointKind, Link,
-    LinkId, LinkTrack, LintReport, PistonSpec, Quat, RigGraph, SkinBinding, TendonSpec, Transform,
-    TriMesh, TxStore, Vec3,
+    Axis, Clip, Clip2D, DeformMode, DrawOrderEvent2D, EqualityConstraint, EqualityConstraint2D,
+    ExportArtifact, ExportContext, ExportContext2D, JointKind, Link, LinkId, LinkTrack,
+    LintReport, PistonSpec, Quat, Rig2D, RigGraph, SceneDomain, SkinBinding, TendonSpec,
+    Transform, TriMesh, TxStore, Vec3,
 };
 use bonedry_export::{import_glb_bytes, AddonRegistry};
-use bonedry_lint::{lint_rig_and_clip, LintConfig};
+use bonedry_lint::{lint_rig_and_clip, lint_rig_and_clip_2d, LintConfig};
 use bonedry_motion::{
     apply_secondary_chain, build_humanoid_balance_rig, extract_joint_state_from_clip,
     generate_actuate, generate_explode, generate_ik_track, generate_turntable, generate_walk_cycle,
     generate_wind_sway, rollout_balance_policy, rollout_rig_policy, smooth_clip_spring,
-    transition_inertial_quintic, ActuateTarget, BalanceEpisodeTelemetry, EaseMode, ExplodeAxis,
-    IkTrackSpec, PolicyMlp, RigEpisodeTelemetry, RigRlSpec, RigRolloutConfig, ShoveEvent,
-    StrideWheelConfig, WindSwayConfig, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
+    transition_inertial_quintic, ActuateTarget, ActuateTarget2D, BalanceEpisodeTelemetry, EaseMode,
+    ExplodeAxis, IkTrack2DSpec, IkTrackSpec, Keyframe2DSpec, PolicyMlp, RigEpisodeTelemetry,
+    RigRlSpec, RigRolloutConfig, ShoveEvent, StrideWheelConfig, WindSwayConfig, BALANCE_ACT_DIM,
+    BALANCE_OBS_DIM,
 };
 use bonedry_render::{render_balance_telemetry_sheet_png, render_rig_telemetry_sheet_png};
 use bonedry_solve::{
@@ -30,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
-struct AssemblyPart {
+pub(crate) struct AssemblyPart {
     part: PartInput,
     collision_hulls: Vec<Arc<TriMesh>>,
     lod_meshes: Vec<(u8, Arc<TriMesh>)>,
@@ -47,7 +51,7 @@ impl AssemblyPart {
 }
 
 #[derive(Debug, Clone)]
-enum RuntimeVal {
+pub(crate) enum RuntimeVal {
     Unit,
     Assembly(Vec<AssemblyPart>),
     Rig(RigGraph),
@@ -59,6 +63,21 @@ enum RuntimeVal {
         looped: bool,
         actuates: Vec<ActuateTarget>,
         clip: Option<Clip>,
+        lint_cfg: LintConfig,
+    },
+    Assembly2D(Vec<PartInput2D>),
+    Rig2D(Rig2D),
+    ClipBuilder2D {
+        rig: Rig2D,
+        name: String,
+        duration: f64,
+        fps: f64,
+        looped: bool,
+        actuates: Vec<ActuateTarget2D>,
+        ik_tracks: Vec<IkTrack2DSpec>,
+        keyframes: Vec<Keyframe2DSpec>,
+        draw_orders: Vec<DrawOrderEvent2D>,
+        clip: Option<Clip2D>,
         lint_cfg: LintConfig,
     },
 }
@@ -134,6 +153,10 @@ impl BoneDryEngine {
         {
             registry.register_addon(&bonedry_unity::UnityAddon);
         }
+        #[cfg(feature = "spine")]
+        {
+            registry.register_addon(&bonedry_spine::SpineAddon);
+        }
         Self {
             store: TxStore::new(),
             registry,
@@ -157,6 +180,14 @@ impl BoneDryEngine {
 
     pub fn take_captured_outputs(&mut self) -> Vec<ExportArtifact> {
         std::mem::take(&mut self.captured_outputs)
+    }
+
+    pub(crate) fn read_input_bytes_pub(
+        &self,
+        raw_path: &str,
+        base_dir: Option<&Path>,
+    ) -> Result<Vec<u8>, String> {
+        self.read_input_bytes(raw_path, base_dir)
     }
 
     fn read_input_bytes(&self, raw_path: &str, base_dir: Option<&Path>) -> Result<Vec<u8>, String> {
@@ -237,6 +268,7 @@ impl BoneDryEngine {
         let mut pending_artifacts: Vec<ExportArtifact> = Vec::new();
         let mut lint_cfg = LintConfig::default();
         let mut units_scale = self.store.current.units_scale;
+        let mut ppu_2d = self.store.current.ppu_2d;
         let mut last_tel: Option<LastTelemetry> = None;
 
         for stmt in &prog.stmts {
@@ -246,13 +278,14 @@ impl BoneDryEngine {
                         expr,
                         &env,
                         &mut units_scale,
+                        &mut ppu_2d,
                         &mut lint_cfg,
                         &mut pending_artifacts,
                         &mut last_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
-                    self.commit_val(name, &val, units_scale);
+                    self.commit_val(name, &val, units_scale, ppu_2d);
                     env.insert(name.clone(), val);
                 }
                 Stmt::Expr(expr) => {
@@ -260,13 +293,14 @@ impl BoneDryEngine {
                         expr,
                         &env,
                         &mut units_scale,
+                        &mut ppu_2d,
                         &mut lint_cfg,
                         &mut pending_artifacts,
                         &mut last_tel,
                         base_dir,
                     )?;
                     let val = self.finalize_val(val);
-                    self.commit_val("_last", &val, units_scale);
+                    self.commit_val("_last", &val, units_scale, ppu_2d);
                 }
             }
         }
@@ -278,20 +312,50 @@ impl BoneDryEngine {
             exported_paths.push(self.write_artifact(art)?);
         }
 
-        // Run deterministic lint (core + addon rules)
-        let lint_report = if let Some(ref rig) = self.store.current.rig {
-            let active_clip = self
-                .store
-                .current
-                .active_clip
-                .as_ref()
-                .and_then(|k| self.store.current.clips.get(k))
-                .map(|c| c.as_ref());
-            let rep = lint_rig_and_clip(rig, active_clip, &lint_cfg, self.registry.lint_rules());
-            self.last_lint = Some(rep.clone());
-            Some(rep)
-        } else {
-            None
+        // Run deterministic lint (core + addon rules) on active domain (3D or 2D)
+        let lint_report = match self.store.current.active_domain {
+            SceneDomain::D2 => {
+                if let Some(ref rig2d) = self.store.current.rig_2d {
+                    let active_clip = self
+                        .store
+                        .current
+                        .active_clip_2d
+                        .as_ref()
+                        .and_then(|k| self.store.current.clips_2d.get(k))
+                        .map(|c| c.as_ref());
+                    let rep = lint_rig_and_clip_2d(
+                        rig2d,
+                        active_clip,
+                        &lint_cfg,
+                        self.registry.lint_rules(),
+                    );
+                    self.last_lint = Some(rep.clone());
+                    Some(rep)
+                } else {
+                    None
+                }
+            }
+            SceneDomain::D3 => {
+                if let Some(ref rig) = self.store.current.rig {
+                    let active_clip = self
+                        .store
+                        .current
+                        .active_clip
+                        .as_ref()
+                        .and_then(|k| self.store.current.clips.get(k))
+                        .map(|c| c.as_ref());
+                    let rep = lint_rig_and_clip(
+                        rig,
+                        active_clip,
+                        &lint_cfg,
+                        self.registry.lint_rules(),
+                    );
+                    self.last_lint = Some(rep.clone());
+                    Some(rep)
+                } else {
+                    None
+                }
+            }
         };
 
         if strict {
@@ -306,6 +370,41 @@ impl BoneDryEngine {
         if !extra_out.is_empty() {
             let paths = self.export_paths(extra_out, base_dir)?;
             exported_paths.extend(paths);
+        }
+
+        let lint_out = lint_report.filter(|r| !r.is_clean());
+
+        if self.store.current.active_domain == SceneDomain::D2 {
+            let (links, joints, loops, total_mass_kg) =
+                if let Some(ref rig) = self.store.current.rig_2d {
+                    let (_, loop_j) = rig.partition_spanning_tree();
+                    let loop_cnt = loop_j.len()
+                        + rig
+                            .equalities
+                            .iter()
+                            .filter(|e| !matches!(e, EqualityConstraint2D::GearCouple { .. }))
+                            .count();
+                    (rig.links.len(), rig.joints.len(), loop_cnt, rig.total_mass())
+                } else {
+                    (0, 0, 0, 0.0)
+                };
+            let active_clip = self
+                .store
+                .current
+                .active_clip_2d
+                .as_ref()
+                .and_then(|k| self.store.current.clips_2d.get(k));
+            return Ok(EvalOutput {
+                links,
+                joints,
+                loops,
+                total_mass_kg,
+                clip_name: active_clip.map(|c| c.name.clone()),
+                clip_frames: active_clip.map(|c| c.num_frames()),
+                max_loop_residual_m: active_clip.map(|c| c.max_loop_residual_m),
+                exported: exported_paths,
+                lint: lint_out,
+            });
         }
 
         let (links, joints, loops, total_mass_kg) = if let Some(ref rig) = self.store.current.rig {
@@ -329,8 +428,6 @@ impl BoneDryEngine {
             .as_ref()
             .and_then(|k| self.store.current.clips.get(k));
 
-        let lint_out = lint_report.filter(|r| !r.is_clean());
-
         Ok(EvalOutput {
             links,
             joints,
@@ -349,6 +446,42 @@ impl BoneDryEngine {
         paths: &[PathBuf],
         base_dir: Option<&Path>,
     ) -> Result<Vec<String>, String> {
+        if self.store.current.active_domain == SceneDomain::D2 {
+            let rig = self
+                .store
+                .current
+                .rig_2d
+                .clone()
+                .ok_or("no active 2D rig to export")?;
+            let clip = self
+                .store
+                .current
+                .active_clip_2d
+                .as_ref()
+                .and_then(|k| self.store.current.clips_2d.get(k))
+                .cloned();
+            let lint = self.last_lint.clone();
+            let mut all_arts = Vec::new();
+            for p in paths {
+                let full = match base_dir {
+                    Some(bd) if p.is_relative() => bd.join(p),
+                    _ => p.clone(),
+                };
+                let ctx = ExportContext2D {
+                    rig: &rig,
+                    clip: clip.as_deref(),
+                    lint: lint.as_ref(),
+                    requested_path: full,
+                };
+                all_arts.extend(self.registry.export_2d(&ctx)?);
+            }
+            let mut written = Vec::with_capacity(all_arts.len());
+            for art in all_arts {
+                written.push(self.write_artifact(art)?);
+            }
+            return Ok(written);
+        }
+
         let rig = self
             .store
             .current
@@ -404,6 +537,75 @@ impl BoneDryEngine {
     }
 
     pub fn inspect_json(&self) -> serde_json::Value {
+        if self.store.current.active_domain == SceneDomain::D2 {
+            let rig_info = self.store.current.rig_2d.as_ref().map(|rig| {
+                let links: Vec<_> = rig
+                    .links
+                    .iter()
+                    .map(|l| {
+                        serde_json::json!({
+                            "name": l.name,
+                            "static": l.is_static,
+                            "mass_kg": l.inertial.mass,
+                            "area_m2": l.inertial.area,
+                            "com_local": l.inertial.com_local.to_array(),
+                            "inertia_z": l.inertial.inertia_z,
+                            "z_order": l.z_order,
+                            "colliders": l.colliders.len(),
+                        })
+                    })
+                    .collect();
+                let joints: Vec<_> = rig
+                    .joints
+                    .iter()
+                    .map(|j| {
+                        serde_json::json!({
+                            "name": j.name,
+                            "parent": rig.links[j.parent.0].name,
+                            "child": rig.links[j.child.0].name,
+                            "loop_closure": j.is_loop_closure,
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "name": rig.name,
+                    "ppu": rig.ppu,
+                    "gravity": rig.gravity.to_array(),
+                    "ground_y": rig.ground_y,
+                    "total_mass_kg": rig.total_mass(),
+                    "links": links,
+                    "joints": joints,
+                    "equalities": rig.equalities.len(),
+                    "ik_constraints": rig.ik_constraints.len(),
+                    "path_constraints": rig.path_constraints.len(),
+                    "skinned_meshes": rig.skinned_meshes.len(),
+                })
+            });
+            let clips: Vec<_> = self
+                .store
+                .current
+                .clips_2d
+                .values()
+                .map(|c| {
+                    serde_json::json!({
+                        "name": c.name,
+                        "duration": c.duration,
+                        "fps": c.fps,
+                        "frames": c.num_frames(),
+                        "looped": c.looped,
+                        "max_loop_residual_m": c.max_loop_residual_m,
+                    })
+                })
+                .collect();
+            return serde_json::json!({
+                "domain": "2d",
+                "rig": rig_info,
+                "clips": clips,
+                "checkpoints": self.store.checkpoint_names(),
+                "addons": self.registry.manifests(),
+            });
+        }
+
         let rig_info = self.store.current.rig.as_ref().map(|rig| {
             let links: Vec<_> = rig
                 .links
@@ -507,15 +709,18 @@ impl BoneDryEngine {
                     lint_cfg,
                 }
             }
+            RuntimeVal::ClipBuilder2D { .. } => finalize_clip_builder_2d(val),
             other => other,
         }
     }
 
-    fn commit_val(&mut self, var_name: &str, val: &RuntimeVal, units_scale: f64) {
+    fn commit_val(&mut self, var_name: &str, val: &RuntimeVal, units_scale: f64, ppu_2d: f64) {
         self.store.current.units_scale = units_scale;
+        self.store.current.ppu_2d = ppu_2d;
         match val {
             RuntimeVal::Unit => {}
             RuntimeVal::Assembly(parts) => {
+                self.store.current.active_domain = SceneDomain::D3;
                 let mut map = BTreeMap::new();
                 for ap in parts {
                     map.insert(ap.part.name.clone(), Arc::clone(&ap.part.mesh));
@@ -523,9 +728,11 @@ impl BoneDryEngine {
                 self.store.current.parts = Arc::new(map);
             }
             RuntimeVal::Rig(rig) => {
+                self.store.current.active_domain = SceneDomain::D3;
                 self.store.current.rig = Some(Arc::new(rig.clone()));
             }
             RuntimeVal::ClipBuilder { rig, clip, .. } => {
+                self.store.current.active_domain = SceneDomain::D3;
                 self.store.current.rig = Some(Arc::new(rig.clone()));
                 if let Some(c) = clip {
                     let mut clips = (*self.store.current.clips).clone();
@@ -539,6 +746,35 @@ impl BoneDryEngine {
                     self.store.current.active_clip = Some(key);
                 }
             }
+            RuntimeVal::Assembly2D(parts) => {
+                self.store.current.active_domain = SceneDomain::D2;
+                let mut map = BTreeMap::new();
+                for p in parts {
+                    if let Some(ref m) = p.mesh {
+                        map.insert(p.name.clone(), Arc::clone(m));
+                    }
+                }
+                self.store.current.parts_2d = Arc::new(map);
+            }
+            RuntimeVal::Rig2D(rig) => {
+                self.store.current.active_domain = SceneDomain::D2;
+                self.store.current.rig_2d = Some(Arc::new(rig.clone()));
+            }
+            RuntimeVal::ClipBuilder2D { rig, clip, .. } => {
+                self.store.current.active_domain = SceneDomain::D2;
+                self.store.current.rig_2d = Some(Arc::new(rig.clone()));
+                if let Some(c) = clip {
+                    let mut clips = (*self.store.current.clips_2d).clone();
+                    let key = if var_name == "_last" {
+                        c.name.clone()
+                    } else {
+                        var_name.to_string()
+                    };
+                    clips.insert(key.clone(), Arc::new(c.clone()));
+                    self.store.current.clips_2d = Arc::new(clips);
+                    self.store.current.active_clip_2d = Some(key);
+                }
+            }
         }
     }
 
@@ -548,6 +784,7 @@ impl BoneDryEngine {
         pipe: &PipeExpr,
         env: &HashMap<String, RuntimeVal>,
         units_scale: &mut f64,
+        ppu_2d: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
         last_tel: &mut Option<LastTelemetry>,
@@ -567,6 +804,7 @@ impl BoneDryEngine {
                 cur,
                 env,
                 units_scale,
+                ppu_2d,
                 lint_cfg,
                 pending_artifacts,
                 last_tel,
@@ -583,23 +821,68 @@ impl BoneDryEngine {
         input: RuntimeVal,
         env: &HashMap<String, RuntimeVal>,
         units_scale: &mut f64,
+        ppu_2d: &mut f64,
         lint_cfg: &mut LintConfig,
         pending_artifacts: &mut Vec<ExportArtifact>,
         last_tel: &mut Option<LastTelemetry>,
         base_dir: Option<&Path>,
     ) -> Result<RuntimeVal, String> {
+        // Route polymorphic 2D pipeline calls cleanly into `engine_2d`
+        if call.name != "units" && is_2d_call(call, &input) {
+            return eval_call_2d(
+                self,
+                call,
+                input,
+                env,
+                *units_scale,
+                *ppu_2d,
+                lint_cfg,
+                pending_artifacts,
+                base_dir,
+            );
+        }
+        // Auto-detect `load("*.svg")` into 2D vector assembly
+        if call.name == "load" {
+            if let Some(raw_p) = get_pos_or_kw(&call.args, 0, "path").and_then(|v| v.as_str().ok()) {
+                if raw_p.to_ascii_lowercase().ends_with(".svg") {
+                    let mut svg_call = call.clone();
+                    svg_call.name = "load_svg".into();
+                    return eval_call_2d(
+                        self,
+                        &svg_call,
+                        input,
+                        env,
+                        *units_scale,
+                        *ppu_2d,
+                        lint_cfg,
+                        pending_artifacts,
+                        base_dir,
+                    );
+                }
+            }
+        }
         let sc = *units_scale;
         match call.name.as_str() {
             "units" => {
                 let u = get_pos_or_kw(&call.args, 0, "unit")
-                    .ok_or("units() expects \"m\" or \"mm\"")?
+                    .ok_or("units() expects \"m\", \"mm\", \"cm\", or \"px\"")?
                     .as_str()?;
-                *units_scale = match u {
-                    "m" => 1.0,
-                    "mm" => 1e-3,
-                    "cm" => 1e-2,
-                    other => return Err(format!("unsupported unit '{other}'")),
-                };
+                if u == "px" {
+                    let ppu = get_kw(&call.args, "ppu")
+                        .map(|v| v.as_f64())
+                        .transpose()?
+                        .unwrap_or(100.0)
+                        .max(1.0);
+                    *ppu_2d = ppu;
+                    *units_scale = 1.0 / ppu;
+                } else {
+                    *units_scale = match u {
+                        "m" => 1.0,
+                        "mm" => 1e-3,
+                        "cm" => 1e-2,
+                        other => return Err(format!("unsupported unit '{other}'")),
+                    };
+                }
                 Ok(RuntimeVal::Unit)
             }
             "assembly" => Ok(RuntimeVal::Assembly(Vec::new())),
@@ -1199,15 +1482,20 @@ impl BoneDryEngine {
                 let axis = (dir / len).normalize_or_zero();
                 let rot = Quat::from_rotation_arc(Vec3::Z, axis);
 
+                // Size telescoping cylinder barrel & rod so both ends remain locked to their
+                // clevis pins while staying coaxially engaged across the full stroke range.
+                let part_len = (0.72 * len)
+                    .max(0.56 * stroke_range.1)
+                    .min(stroke_range.0.max(0.72 * len));
                 let cyl_id = LinkId(rig.links.len());
                 let cyl_mesh = TriMesh::make_cylinder(
                     format!("{pname}_cyl"),
-                    0.018,
-                    0.5 * len,
-                    16,
+                    0.016,
+                    part_len,
+                    20,
                     Axis::Z,
                 )
-                .with_color(0.22, 0.48, 0.72);
+                .with_color(0.22, 0.56, 0.82);
                 let cyl_in = bonedry_bind::compute_polyhedral_inertia(&cyl_mesh, 7850.0);
                 rig.links.push(Link {
                     id: cyl_id,
@@ -1215,7 +1503,7 @@ impl BoneDryEngine {
                     mesh: Some(Arc::new(cyl_mesh)),
                     collision_hulls: Vec::new(),
                     lod_meshes: Vec::new(),
-                    rest_world: Transform::from_pos_rot(p_base + axis * (0.25 * len), rot),
+                    rest_world: Transform::from_pos_rot(p_base + axis * (0.5 * part_len), rot),
                     bone_tail_local: None,
                     inertial: cyl_in,
                     is_static: false,
@@ -1226,12 +1514,12 @@ impl BoneDryEngine {
                 let rod_id = LinkId(rig.links.len());
                 let rod_mesh = TriMesh::make_cylinder(
                     format!("{pname}_rod"),
-                    0.011,
-                    0.5 * len,
-                    16,
+                    0.0095,
+                    part_len,
+                    20,
                     Axis::Z,
                 )
-                .with_color(0.82, 0.85, 0.88);
+                .with_color(0.86, 0.89, 0.93);
                 let rod_in = bonedry_bind::compute_polyhedral_inertia(&rod_mesh, 7850.0);
                 rig.links.push(Link {
                     id: rod_id,
@@ -1239,7 +1527,7 @@ impl BoneDryEngine {
                     mesh: Some(Arc::new(rod_mesh)),
                     collision_hulls: Vec::new(),
                     lod_meshes: Vec::new(),
-                    rest_world: Transform::from_pos_rot(p_target - axis * (0.25 * len), rot),
+                    rest_world: Transform::from_pos_rot(p_target - axis * (0.5 * part_len), rot),
                     bone_tail_local: None,
                     inertial: rod_in,
                     is_static: false,
@@ -2263,13 +2551,13 @@ fn expect_rig(val: RuntimeVal, op: &str) -> Result<RigGraph, String> {
     }
 }
 
-fn get_kw<'a>(args: &'a [Arg], key: &str) -> Option<&'a Value> {
+pub(crate) fn get_kw<'a>(args: &'a [Arg], key: &str) -> Option<&'a Value> {
     args.iter()
         .find(|a| a.key.as_deref() == Some(key))
         .map(|a| &a.value)
 }
 
-fn get_pos_or_kw<'a>(args: &'a [Arg], pos: usize, key: &str) -> Option<&'a Value> {
+pub(crate) fn get_pos_or_kw<'a>(args: &'a [Arg], pos: usize, key: &str) -> Option<&'a Value> {
     if let Some(v) = get_kw(args, key) {
         return Some(v);
     }

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 bonedry-core = { workspace = true }
 bonedry-bind = { workspace = true }
+bonedry-solve = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]

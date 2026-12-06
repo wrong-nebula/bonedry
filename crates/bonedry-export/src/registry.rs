@@ -1,7 +1,11 @@
+use crate::d2::{
+    Core2DContactSheetExporter, Core2DGlbBridgeExporter, Core2DJsonExporter,
+    Core2DSpritesheetExporter, Core2DSvgExporter, Core2DTelemetrySheetExporter,
+};
 use crate::glb_export::GlbExporter;
 use bonedry_core::{
-    AddonManifest, BoneDryAddon, ExportArtifact, ExportContext, ExporterAddon, LintRuleAddon,
-    RigProfileAddon,
+    AddonManifest, BoneDryAddon, ExportArtifact, ExportContext, ExportContext2D, ExporterAddon,
+    LintRuleAddon, RigProfileAddon,
 };
 use bonedry_render::{render_contact_sheet_png, ContactSheetConfig};
 
@@ -48,12 +52,29 @@ impl AddonRegistry {
             manifests: vec![AddonManifest {
                 id: "bonedry-core".into(),
                 version: env!("CARGO_PKG_VERSION").into(),
-                description: "Canonical glTF 2.0 (.glb) and zero-GPU 8-frame contact-sheet (.png)"
+                description: "Canonical 3D (.glb, .png) and 2D (.png, .spritesheet.png, .svg, .anim.svg, .bd2d.json, .glb) core exporters"
                     .into(),
-                extensions: vec![".glb".into(), ".png".into()],
+                extensions: vec![
+                    ".glb".into(),
+                    ".png".into(),
+                    ".telemetry.png".into(),
+                    ".spritesheet.png".into(),
+                    ".svg".into(),
+                    ".anim.svg".into(),
+                    ".bd2d.json".into(),
+                ],
                 profiles: Vec::new(),
             }],
-            exporters: vec![Box::new(GlbExporter), Box::new(PngContactSheetExporter)],
+            exporters: vec![
+                Box::new(GlbExporter),
+                Box::new(PngContactSheetExporter),
+                Box::new(Core2DContactSheetExporter),
+                Box::new(Core2DTelemetrySheetExporter),
+                Box::new(Core2DSpritesheetExporter),
+                Box::new(Core2DSvgExporter),
+                Box::new(Core2DJsonExporter),
+                Box::new(Core2DGlbBridgeExporter),
+            ],
             profiles: Vec::new(),
             lint_rules: Vec::new(),
         }
@@ -104,5 +125,34 @@ impl AddonRegistry {
             )
         })?;
         exporter.export(ctx)
+    }
+
+    /// Dispatch 2D export by longest matching 2D file suffix (so `.spritesheet.png` wins over `.png`,
+    /// `.anim.svg` over `.svg`, and `.spine.json` over `.json`).
+    pub fn export_2d(&self, ctx: &ExportContext2D<'_>) -> Result<Vec<ExportArtifact>, String> {
+        let lower = ctx
+            .requested_path
+            .to_string_lossy()
+            .to_ascii_lowercase();
+
+        let mut best: Option<(&dyn ExporterAddon, usize)> = None;
+        for exp in &self.exporters {
+            for ext in exp.extensions_2d() {
+                if lower.ends_with(ext) {
+                    let len = ext.len();
+                    if best.map_or(true, |(_, bl)| len > bl) {
+                        best = Some((exp.as_ref(), len));
+                    }
+                }
+            }
+        }
+
+        let (exporter, _) = best.ok_or_else(|| {
+            format!(
+                "no registered 2D core or addon exporter matches '{}'",
+                ctx.requested_path.display()
+            )
+        })?;
+        exporter.export_2d(ctx)
     }
 }

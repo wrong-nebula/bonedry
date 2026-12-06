@@ -30,5 +30,25 @@ rt.mountFile("-", glbArt.bytes);
 const spec = rt.callJson({ cmd: "spec" });
 assert.equal(spec.resp.ok, true);
 assert.ok(spec.resp.text.includes("BoneDry-Pipe"));
+assert.ok(spec.resp.text.includes("2D Mode"));
 
-console.log(`bonedry-3d npm smoke test PASS (${artifacts.length} artifacts verified)`);
+// Verify 2D rigging, walk cycle, SVG, Spine 4.2, and Godot 4 2D parity in WASM
+const res2d = await evalPipe(
+  `
+  rig = biped_2d("hero_wasm", style="side")
+  clip = rig | animate(name="walk_2d", duration=1.0, fps=30, loop=true)
+    | walk_cycle(stride=0.72, speed=1.4, step_height=0.11, bounce=0.032)
+    | lint(swept_collision=false, foot_slide=true)
+  `,
+  {
+    strict: true,
+    out: ["hero2d.png", "hero2d.spritesheet.png", "hero2d.svg", "hero2d.spine.json", "hero2d.godot2d.tscn"],
+  }
+);
+assert.equal(res2d.result.links, 15);
+assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.png" && a.bytes.length > 1000));
+assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.atlas.json"));
+assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.spine.json"));
+assert.ok(res2d.artifacts.some((a) => a.path === "hero2d.godot2d.tscn"));
+
+console.log(`bonedry-3d npm smoke test PASS (3D: ${artifacts.length} + 2D: ${res2d.artifacts.length} artifacts verified)`);

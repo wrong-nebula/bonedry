@@ -1,27 +1,49 @@
 use crate::clip::Clip;
+use crate::d2::{Clip2D, Mesh2D, Rig2D};
 use crate::mesh::TriMesh;
 use crate::rig::RigGraph;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// O(1) Copy-on-Write scene state backed by Arc snapshots.
+/// Active scene domain in [`SceneState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SceneDomain {
+    #[default]
+    D3,
+    D2,
+}
+
+/// O(1) Copy-on-Write scene state backed by Arc snapshots (supports both 3D and 2D domains).
 #[derive(Debug, Clone)]
 pub struct SceneState {
+    pub active_domain: SceneDomain,
     pub units_scale: f64,
+    /// Pixels per meter for 2D `units("px", ppu=...)` mode and pixel-space exporters.
+    pub ppu_2d: f64,
     pub parts: Arc<BTreeMap<String, Arc<TriMesh>>>,
     pub rig: Option<Arc<RigGraph>>,
     pub clips: Arc<BTreeMap<String, Arc<Clip>>>,
     pub active_clip: Option<String>,
+    pub parts_2d: Arc<BTreeMap<String, Arc<Mesh2D>>>,
+    pub rig_2d: Option<Arc<Rig2D>>,
+    pub clips_2d: Arc<BTreeMap<String, Arc<Clip2D>>>,
+    pub active_clip_2d: Option<String>,
 }
 
 impl Default for SceneState {
     fn default() -> Self {
         Self {
+            active_domain: SceneDomain::D3,
             units_scale: 1.0,
+            ppu_2d: 100.0,
             parts: Arc::new(BTreeMap::new()),
             rig: None,
             clips: Arc::new(BTreeMap::new()),
             active_clip: None,
+            parts_2d: Arc::new(BTreeMap::new()),
+            rig_2d: None,
+            clips_2d: Arc::new(BTreeMap::new()),
+            active_clip_2d: None,
         }
     }
 }

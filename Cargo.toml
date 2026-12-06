@@ -16,6 +16,7 @@ members = [
     "addons/bonedry-ue",
     "addons/bonedry-godot",
     "addons/bonedry-unity",
+    "addons/bonedry-spine",
 ]
 
 [workspace.package]
@@ -42,9 +43,11 @@ bonedry-usd = { path = "addons/bonedry-usd" }
 bonedry-ue = { path = "addons/bonedry-ue" }
 bonedry-godot = { path = "addons/bonedry-godot" }
 bonedry-unity = { path = "addons/bonedry-unity" }
+bonedry-spine = { path = "addons/bonedry-spine" }
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
+panic = "abort"
 strip = true

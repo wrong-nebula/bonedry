@@ -1070,8 +1070,27 @@ impl XpbdSolver {
             if stroke > 1e-9 {
                 let axis = dir / stroke;
                 let rot = Quat::from_rotation_arc(Vec3::Z, axis);
-                let cyl_pos = p_base + axis * (0.25 * stroke);
-                let rod_pos = p_target - axis * (0.25 * stroke);
+                let half_z = |lid: LinkId| -> f64 {
+                    rig.links
+                        .get(lid.0)
+                        .and_then(|l| l.mesh.as_ref())
+                        .and_then(|m| {
+                            if m.positions.is_empty() {
+                                None
+                            } else {
+                                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                                for p in &m.positions {
+                                    lo = lo.min(p.z);
+                                    hi = hi.max(p.z);
+                                }
+                                let hz = 0.5 * (hi - lo);
+                                (hz > 1e-6).then_some(hz)
+                            }
+                        })
+                        .unwrap_or(0.25 * stroke)
+                };
+                let cyl_pos = p_base + axis * half_z(piston.cylinder_link);
+                let rod_pos = p_target - axis * half_z(piston.rod_link);
                 if piston.cylinder_link.0 < self.bodies.len() {
                     self.bodies[piston.cylinder_link.0]
                         .set_link_world_transform(Transform::from_pos_rot(cyl_pos, rot));

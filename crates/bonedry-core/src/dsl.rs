@@ -1,3 +1,4 @@
+use crate::d2::Vec2;
 use crate::math::Vec3;
 
 /// ~950-token BoneDry-Pipe language reference (printed by `bonedry spec`).
@@ -61,6 +62,28 @@ Motion & Lint (pipe from `rig` into `animate(...)`):
 Export (single-turn fused):
   export(rig, clip, out=["strip_8f.png", "sheet.telemetry.png", "out.glb", "out.mjcf", "out.urdf",
                          "out.puffer.py", "out.usda", "out.ue.glb", "out.ue.usda", "out.godot.glb", "out.unity.glb"])
+
+2D Mode (Y-up meters or `units("px", ppu=100)`, CCW degrees; polymorphic operators auto-dispatch on 2D pipelines):
+  load_svg("art.svg", ppu=100)              // pure-Rust SVG vector importer
+  assembly_2d()
+    | part_rect("name", size=(w,h), at=(x,y), angle=deg, z_order=0, static=false, restitution=0.2, friction=0.5, color=(r,g,b))
+    | part_circle("name", r=R, at=(x,y), ...) | part_capsule("name", r=R, len=L, vertical=false, ...)
+    | part_gear_2d("name", teeth=Z, module=M, ...) | part_poly("name", pts=[(x,y),...], refine=0.05, ...)
+    | part_edge("floor", pts=[(x,y),...], closed=false)
+  rig_2d(root="name", name="rig", density=100, gravity=(0,-9.81), ground_y=0.0, ppu=100)
+  skeleton_2d(name="rig") | bone("name", parent="p", head=(x,y), tail=(x,y), z_order=0, tag="leg_L")
+  biped_2d(name="hero", style="side"|"front") | quadruped_2d(name="dog") | ragdoll_2d(name="doll") | car_2d(name="buggy") | plant_2d(name="fern")
+  bind_skin_2d(mesh="part", method="geodesic"|"harmonic", res=64, stiffness=0.5, mode="cor"|"dqs"|"lbs")
+  joint("j", parent="a", child="b", type="revolute"|"prismatic"|"distance"|"spring"|"wheel"|"weld"|"fixed", at=(x,y), axis=(ax,ay), range=(lo,hi), stiffness=K, damping=D)
+  loop_pin("name", a="l1", b="l2", at=(x,y)) | gear_couple("g", master="j1", slave="j2", ratio=-2.0) | piston("p", ...)
+  ik_constraint("name", bones=["b1","b2"], target=(x,y), bend=1|-1, soft=0.04, stretch=false, max_stretch=1.3)
+  path_constraint("name", bones=[...], pts=[(x,y),...], closed=false) | aim_constraint("name", bone="b", target="t", mix=1.0)
+  Motion 2D: animate(...) | simulate_2d(substeps=8) | actuate(...) | ik_track("link", tip=(x,y), path=[(x,y),...], bend=1, soft=0.04, stretch=false, solver="2bone"|"fabrik"|"sdls")
+    | walk_cycle(...) | jump_cycle(...) | wind_sway(...) | secondary_chain(...) | squash_stretch(bones=[...], amount=0.15)
+    | keyframe(time=0.5, link="b", at=(x,y), angle=deg, scale=(sx,sy), shear=(shx,shy)) | draw_order(time=0.5, order=[...])
+    | policy_rollout("pol2d.bdpol.json", ...) | policy_blend("pol2d.bdpol.json", ...) | smooth(...) | avoid_collisions(...) | lint(swept_collision=true, skin_fold=true, foot_slide=true)
+  2D<->3D Bridge: extrude_3d(depth=0.05) | project_2d(plane="xz"|"xy")
+  2D Exports: .png (8-frame 2D), .spritesheet.png (+ .atlas.json), .svg, .anim.svg, .bd2d.json, .spine.json, .godot2d.tscn, .unity2d.json, .puffer2d.py, .glb
 "#;
 
 /// GBNF grammar for constrained LLM decoding (`bonedry spec --gbnf`).
@@ -145,6 +168,13 @@ impl Value {
         match self {
             Value::Str(s) | Value::Ident(s) => Ok(s.as_str()),
             _ => Err(format!("expected string/ident, got {self:?}")),
+        }
+    }
+
+    pub fn as_vec2(&self) -> Result<Vec2, String> {
+        match self {
+            Value::Tuple(v) if v.len() == 2 => Ok(Vec2::new(v[0].as_f64()?, v[1].as_f64()?)),
+            _ => Err(format!("expected 2-tuple (x,y), got {self:?}")),
         }
     }
 

@@ -67,7 +67,7 @@ pub fn tools_list_schema() -> Value {
         "tools": [
             {
                 "name": "eval",
-                "description": "Evaluate BoneDry-Pipe rigging/kinematics/RL script transactionally (optional fused out=[.glb,.png,.telemetry.png,.puffer.py,.mjcf,.urdf,.usda,.ue.glb,.godot.glb,.unity.glb]). Supports load(\"path.glb\"), rig_from_parts, joint, actuate, ik_track, walk_cycle, wind_sway, policy_rollout, policy_blend, transition, avoid_collisions, and strict swept-CCD lint.",
+                "description": "Evaluate 3D or 2D BoneDry-Pipe rigging/physics/kinematics/RL script transactionally (optional fused out=[.glb,.png,.telemetry.png,.spritesheet.png,.svg,.anim.svg,.bd2d.json,.spine.json,.godot2d.tscn,.unity2d.json,.puffer.py,.puffer2d.py,.mjcf,.urdf,.usda,.ue.glb,.godot.glb,.unity.glb]). Supports 3D & 2D assemblies, load_svg, XPBD physics (simulate_2d), IK rigging, skinning, walk_cycle, secondary_chain, squash_stretch, policy_rollout/policy_blend, and strict swept-CCD lint.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

@@ -1,0 +1,8 @@
+// Layered side-view 2D biped with soft 2-bone IK legs, stride-wheel walk, cape follow-through & squash-stretch
+rig = biped_2d("hero_2d", style="side")
+
+clip = rig
+  | animate(name="walk_2d", duration=1.0, fps=30, loop=true)
+  | walk_cycle(stride=0.72, speed=1.4, step_height=0.11, bounce=0.032, soft=0.02)
+  | squash_stretch(bones=["torso"], amount=0.10)
+  | lint(swept_collision=false, foot_slide=true)

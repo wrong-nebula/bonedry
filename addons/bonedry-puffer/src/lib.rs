@@ -9,9 +9,12 @@
 //! 3. `PufferEnvExporter` addon (`--format puffer` / `.puffer.py`) emitting a drop-in
 //!    PufferLib-compatible Python environment wrapper for any BoneDry rig.
 
-use bonedry_core::{AddonManifest, BoneDryAddon, ExportArtifact, ExportContext, ExporterAddon, RigGraph};
+use bonedry_core::{
+    AddonManifest, BoneDryAddon, ExportArtifact, ExportContext, ExportContext2D, ExporterAddon,
+    RigGraph,
+};
 use bonedry_motion::{
-    BalanceEnv, RigRlEnv, RigRlSpec, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
+    BalanceEnv, RigRl2DEnv, RigRl2DSpec, RigRlEnv, RigRlSpec, BALANCE_ACT_DIM, BALANCE_OBS_DIM,
 };
 use std::ffi::c_void;
 use std::fmt::Write;
@@ -541,6 +544,207 @@ impl ExporterAddon for PufferEnvExporter {
             bytes: py.into_bytes(),
         }])
     }
+
+    fn extensions_2d(&self) -> &[&str] {
+        &[".puffer2d.py", ".puffer.py"]
+    }
+
+    fn export_2d(&self, ctx: &ExportContext2D<'_>) -> Result<Vec<ExportArtifact>, String> {
+        let spec = RigRl2DSpec::from_rig(ctx.rig, None);
+        let py = emit_rig2d_puffer_py(&spec)?;
+        Ok(vec![ExportArtifact {
+            path: ctx.requested_path.clone(),
+            mime: "text/x-python".to_string(),
+            bytes: py.into_bytes(),
+        }])
+    }
+}
+
+/// Vectorized pure-Rust 2D arbitrary-rig RL environment backed by `RigRl2DEnv` (5-10M+ SPS).
+pub struct VecRig2DEnv {
+    envs: Vec<RigRl2DEnv>,
+    obs_dim: usize,
+    act_dim: usize,
+    next_seed: u64,
+}
+
+impl VecRig2DEnv {
+    #[must_use]
+    pub fn new(spec: RigRl2DSpec, num_envs: usize, base_seed: u64) -> Self {
+        let obs_dim = spec.obs_dim();
+        let act_dim = spec.act_dim();
+        let envs = (0..num_envs.max(1))
+            .map(|i| RigRl2DEnv::new(spec.clone(), base_seed.wrapping_add(i as u64 * 7919 + 1)))
+            .collect();
+        Self {
+            envs,
+            obs_dim,
+            act_dim,
+            next_seed: base_seed.wrapping_add(num_envs as u64 * 7919 + 97),
+        }
+    }
+
+    pub fn reset_all(&mut self, obs_out: &mut [f32]) {
+        for (i, env) in self.envs.iter_mut().enumerate() {
+            let s = self.next_seed;
+            self.next_seed = self.next_seed.wrapping_add(104_729);
+            env.reset(s, None);
+            let off = i * self.obs_dim;
+            env.write_obs(&mut obs_out[off..off + self.obs_dim]);
+        }
+    }
+
+    pub fn step_all(
+        &mut self,
+        actions: &[f32],
+        obs_out: &mut [f32],
+        rewards_out: &mut [f32],
+        terminals_out: &mut [u8],
+    ) {
+        for (i, env) in self.envs.iter_mut().enumerate() {
+            let a_off = i * self.act_dim;
+            let (rew, done) = env.step(&actions[a_off..a_off + self.act_dim]);
+            rewards_out[i] = rew;
+            terminals_out[i] = u8::from(done);
+            if done {
+                let s = self.next_seed;
+                self.next_seed = self.next_seed.wrapping_add(104_729);
+                env.reset(s, None);
+            }
+            let o_off = i * self.obs_dim;
+            env.write_obs(&mut obs_out[o_off..o_off + self.obs_dim]);
+        }
+    }
+}
+
+/// # Safety
+/// `spec_json_ptr` must point to `spec_json_len` valid UTF-8 bytes of a serialized `RigRl2DSpec`.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_new(
+    spec_json_ptr: *const u8,
+    spec_json_len: usize,
+    num_envs: usize,
+    seed: u64,
+) -> *mut c_void {
+    if spec_json_ptr.is_null() || spec_json_len == 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Caller guarantees valid UTF-8 slice for `spec_json_len` bytes.
+    let bytes = std::slice::from_raw_parts(spec_json_ptr, spec_json_len);
+    let Ok(spec) = serde_json::from_slice::<RigRl2DSpec>(bytes) else {
+        return std::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(VecRig2DEnv::new(spec, num_envs, seed))).cast::<c_void>()
+}
+
+/// # Safety
+/// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        // SAFETY: Reclaims Box allocated in `bonedry_puffer_rig2d_new`.
+        let _ = Box::from_raw(ptr.cast::<VecRig2DEnv>());
+    }
+}
+
+/// # Safety
+/// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_obs_dim(ptr: *const c_void) -> usize {
+    if ptr.is_null() { return 0; }
+    // SAFETY: Pointer valid per contract.
+    (&*ptr.cast::<VecRig2DEnv>()).obs_dim
+}
+
+/// # Safety
+/// `ptr` must be a valid pointer returned by `bonedry_puffer_rig2d_new`.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_act_dim(ptr: *const c_void) -> usize {
+    if ptr.is_null() { return 0; }
+    // SAFETY: Pointer valid per contract.
+    (&*ptr.cast::<VecRig2DEnv>()).act_dim
+}
+
+/// # Safety
+/// `ptr` and `obs_out` must be valid for `num_envs * obs_dim` floats.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_reset(ptr: *mut c_void, obs_out: *mut f32) {
+    if ptr.is_null() || obs_out.is_null() { return; }
+    // SAFETY: Caller supplies properly sized buffers.
+    let env = &mut *ptr.cast::<VecRig2DEnv>();
+    let n = env.envs.len() * env.obs_dim;
+    env.reset_all(std::slice::from_raw_parts_mut(obs_out, n));
+}
+
+/// # Safety
+/// `ptr` and output slices must be valid for `num_envs` agents.
+#[no_mangle]
+pub unsafe extern "C" fn bonedry_puffer_rig2d_step(
+    ptr: *mut c_void,
+    actions: *const f32,
+    obs_out: *mut f32,
+    rewards_out: *mut f32,
+    terminals_out: *mut u8,
+) {
+    if ptr.is_null() || actions.is_null() || obs_out.is_null() || rewards_out.is_null() || terminals_out.is_null() {
+        return;
+    }
+    // SAFETY: Caller supplies properly sized buffers.
+    let env = &mut *ptr.cast::<VecRig2DEnv>();
+    let n_envs = env.envs.len();
+    let act_slice = std::slice::from_raw_parts(actions, n_envs * env.act_dim);
+    let obs_slice = std::slice::from_raw_parts_mut(obs_out, n_envs * env.obs_dim);
+    let rew_slice = std::slice::from_raw_parts_mut(rewards_out, n_envs);
+    let term_slice = std::slice::from_raw_parts_mut(terminals_out, n_envs);
+    env.step_all(act_slice, obs_slice, rew_slice, term_slice);
+}
+
+pub fn emit_rig2d_puffer_py(spec: &RigRl2DSpec) -> Result<String, String> {
+    let spec_json = serde_json::to_string(spec).map_err(|e| e.to_string())?;
+    let mut s = String::with_capacity(2048);
+    let _ = writeln!(s, "# Auto-generated by BoneDry 2D PufferLib Addon");
+    let _ = writeln!(s, "import ctypes, json, os, platform, numpy as np\n");
+    let _ = writeln!(s, "RIG2D_SPEC_JSON = r'''{spec_json}'''\n");
+    let _ = writeln!(s, "def _load_lib(lib_path=None):");
+    let _ = writeln!(s, "    ext = 'dylib' if platform.system() == 'Darwin' else ('dll' if platform.system() == 'Windows' else 'so')");
+    let _ = writeln!(s, "    fname = f'libbonedry_puffer.{{ext}}'");
+    let _ = writeln!(s, "    candidates = [lib_path, os.environ.get('BONEDRY_PUFFER_LIB'), os.path.join(os.path.dirname(os.path.abspath(__file__)), fname), os.path.join(os.getcwd(), 'target', 'release', fname), os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'target', 'release', fname)]");
+    let _ = writeln!(s, "    path = next((p for p in candidates if p and os.path.exists(p)), None)");
+    let _ = writeln!(s, "    if not path: raise FileNotFoundError(f'Could not find {{fname}}; run `cargo build --release -p bonedry-puffer`')");
+    let _ = writeln!(s, "    lib = ctypes.CDLL(path)");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_new.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint64]");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_new.restype = ctypes.c_void_p");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_free.argtypes = [ctypes.c_void_p]");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_obs_dim.argtypes = [ctypes.c_void_p]");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_obs_dim.restype = ctypes.c_size_t");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_act_dim.argtypes = [ctypes.c_void_p]");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_act_dim.restype = ctypes.c_size_t");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_reset.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float)]");
+    let _ = writeln!(s, "    lib.bonedry_puffer_rig2d_step.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint8)]");
+    let _ = writeln!(s, "    return lib\n");
+    let _ = writeln!(s, "class BoneDry2DPufferEnv:");
+    let _ = writeln!(s, "    def __init__(self, num_envs=128, seed=42, lib_path=None):");
+    let _ = writeln!(s, "        self.num_agents = int(num_envs)");
+    let _ = writeln!(s, "        self._lib = _load_lib(lib_path)");
+    let _ = writeln!(s, "        raw = RIG2D_SPEC_JSON.encode('utf-8')");
+    let _ = writeln!(s, "        self._ptr = self._lib.bonedry_puffer_rig2d_new(raw, len(raw), self.num_agents, int(seed))");
+    let _ = writeln!(s, "        self.obs_dim = int(self._lib.bonedry_puffer_rig2d_obs_dim(self._ptr))");
+    let _ = writeln!(s, "        self.act_dim = int(self._lib.bonedry_puffer_rig2d_act_dim(self._ptr))");
+    let _ = writeln!(s, "        self.observations = np.zeros((self.num_agents, self.obs_dim), dtype=np.float32)");
+    let _ = writeln!(s, "        self.rewards = np.zeros(self.num_agents, dtype=np.float32)");
+    let _ = writeln!(s, "        self.terminals = np.zeros(self.num_agents, dtype=np.uint8)\n");
+    let _ = writeln!(s, "    def reset(self):");
+    let _ = writeln!(s, "        self._lib.bonedry_puffer_rig2d_reset(self._ptr, self.observations.ctypes.data_as(ctypes.POINTER(ctypes.c_float)))");
+    let _ = writeln!(s, "        return self.observations\n");
+    let _ = writeln!(s, "    def step(self, actions):");
+    let _ = writeln!(s, "        act = np.ascontiguousarray(actions, dtype=np.float32)");
+    let _ = writeln!(s, "        self._lib.bonedry_puffer_rig2d_step(self._ptr, act.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), self.observations.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), self.rewards.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), self.terminals.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))");
+    let _ = writeln!(s, "        return self.observations, self.rewards, self.terminals\n");
+    let _ = writeln!(s, "    def close(self):");
+    let _ = writeln!(s, "        if getattr(self, '_ptr', None):");
+    let _ = writeln!(s, "            self._lib.bonedry_puffer_rig2d_free(self._ptr)");
+    let _ = writeln!(s, "            self._ptr = None");
+    Ok(s)
 }
 
 pub struct PufferAddon;
@@ -550,9 +754,9 @@ impl BoneDryAddon for PufferAddon {
         AddonManifest {
             id: "bonedry-puffer".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            description: "PufferLib native Rust C-ABI vectorized RL environments (.puffer.py) for bipedal balance AND arbitrary BoneDry rigs".into(),
-            extensions: vec![".puffer.py".into(), ".puffer".into()],
-            profiles: vec!["pufferlib".into(), "rl-balance".into(), "rl-rig".into()],
+            description: "PufferLib native Rust C-ABI vectorized RL environments (.puffer.py / .puffer2d.py) for 3D and 2D rigs".into(),
+            extensions: vec![".puffer.py".into(), ".puffer2d.py".into(), ".puffer".into()],
+            profiles: vec!["pufferlib".into(), "rl-balance".into(), "rl-rig".into(), "rl-rig2d".into()],
         }
     }
 

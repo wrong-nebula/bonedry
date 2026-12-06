@@ -1,13 +1,14 @@
 ---
 name: bonedry
-description: Rig, constrain, animate, train/roll out pure-Rust RL policies, lint, preview, and export mechanical assemblies, robotics, organic skinned characters, and procedural foliage in milliseconds using BoneDry (pure-Rust ~1.2 MB Native / ~1.1 MB WASM headless kinematics & RL engine). Use whenever a task involves rigging multi-part .glb assemblies from Forma or Hullyeah (standalone or via the cross-engine Forma Goal Planner `achieve`), closed-loop 4-bar/piston/gear kinematics, Jacobian/FABRIK IK, Geodesic Voxel skinning + CoR deformation, procedural locomotion/wind sway, Bollo quintic `policy_blend` / `transition`, PufferLib vectorized RL (`.puffer.py` / `.bdpol.json`), swept collision linting, 8-frame `.png` or 12-frame `.telemetry.png` previews, or exporting animated `.glb`, MuJoCo `.mjcf`, ROS 2 `.urdf` (+ loss report), OpenUSD `.usda` (UsdPhysics/mjcPhysics/UsdSkel), UE5, Godot 4, or Unity rigs.
+description: Rig, constrain, animate, simulate, train/roll out pure-Rust RL policies, lint, preview, and export 3D and 2D mechanical assemblies, robotics, organic skinned characters, ragdolls, vehicles, and procedural foliage in milliseconds using BoneDry (pure-Rust zero-GPU Native/WASM headless kinematics & RL engine). Use whenever a task involves 3D rigging (.glb from Forma/Hullyeah) OR 2D physics/IK/rigging/skinning (SVG vector import, 2D XPBD ragdolls/cars/4-bar linkages, 2-bone/FABRIK/multi-effector SDLS IK, Spine 4.2 .spine.json, Godot 4 .godot2d.tscn, Unity 2D .unity2d.json, transparent .spritesheet.png + .atlas.json, .anim.svg, .puffer2d.py), closed-loop kinematics, Geodesic Voxel/CoR skinning, procedural locomotion/wind sway, Bollo quintic policy_blend, PufferLib RL, swept collision linting, 8-frame .png or 12-frame .telemetry.png previews, or exporting .glb, .mjcf, .urdf, .usda, UE5, Godot 4, Unity, or Spine rigs.
 ---
 
 # BoneDry — Headless Rigging, Kinematics & Procedural Animation Engine
 
 Pure-Rust (~1.2 MB native / ~1.1 MB WASM) headless rigging, kinematics, procedural animation, and PufferLib RL policy engine built as a direct sibling to **Forma** (3D CAD), **Hullyeah** (mesh conditioning & convex decomposition), **Jolteon** (rendering), and **RootCause** (environments).
 
-- **Canonical Core:** Meters, right-handed **Z-up**, radians internally (degrees in `BoneDry-Pipe` DSL), MJCF-superset constraint graph (closed loops, gear ratios, hydraulic pistons, tendons, exact Blow & Binstock polyhedral inertia).
+- **Canonical Core:** 3D uses meters, right-handed **Z-up**; 2D uses meters, right-handed **Y-up** (`+X` right, `+Y` up, `+θ` CCW radians; optional `units("px", ppu=100)`), degrees in `BoneDry-Pipe` DSL, and polymorphic operator dispatch across 3D and 2D pipelines.
+- **2D Physics, IK & Vector Rigging:** Enter 2D with `assembly_2d()`, `load_svg("art.svg")`, `skeleton_2d()`, `biped_2d()`, `quadruped_2d()`, `ragdoll_2d()`, `car_2d()`, or `plant_2d()`, then reuse `joint`, `loop_connect`, `gear_couple`, `bind_skin`, `animate`, `actuate`, `ik_track` (chain multiple for simultaneous multi-effector SDLS IK), `walk_cycle`, `secondary_chain`, `simulate` (2D XPBD with `max_torque`, SAT/GJK/EPA & `EdgeChain` contacts), `smooth`, `avoid_collisions`, `lint`, and `extrude_3d` / `project_2d`.
 - **Zero-GPU Visual Verification:** 8-frame isometric contact-sheet `.png` (red swept-collision highlights) and 1920×1540 2×2-SSAA 12-frame + 4-trajectory RL `.telemetry.png`.
 - **0-Token-When-Clean Lint & Active Collision Prevention:** Deterministic `animsmith`-grade track hygiene (`QUAT_FLIP`, `LOOP_CLOSURE`, `LOOP_SEAM_VEL/ROT`, `HIGH_JERK_LDLJ`, `FOOT_SLIDE`, `SKIN_COLLAPSE`) + exact Rotational Conservative Advancement swept CCD + active zero-allocation warm-started **GJK/EPA self-collision & penetration prevention** (`avoid_collisions(...)`, `ik_track(..., avoid_collisions=true)`, and unilateral XPBD rigid contacts at `0.23 μs/step` / `4.4M` queries/sec).
 - **PufferLib Native C-ABI & Pure-Rust RL Rollouts:** Export any rig to `.puffer.py` backed by `libbonedry_puffer` (`3.9M` raw SPS bipedal balance + `1.0–1.2M` raw SPS generic arbitrary-rig C-ABI), train compact `~50–60 KB` `.bdpol.json` MLP policies, and run `policy_rollout(...)` or Bollo quintic `policy_blend(...)` natively in CLI, WASM, or the Forma Goal Planner with zero Python/PyTorch runtime.
@@ -117,4 +118,11 @@ python3 rl/train_puffer_rig.py --env-py arm.puffer.py --out examples/policies/fo
 | `.usda` / `.usd` | `usd.usda` | OpenUSD Z-up `UsdPhysics` + `mjcPhysics` + `UsdSkel` + `convexHull` UCX |
 | `.ue.glb` | `ue.glb` | Unreal Engine 5 cm scale + `*.ue_retarget_map.json` (IK Rig / Mannequin) |
 | `.godot.glb` | `godot.glb` | Godot 4 Y-up `SkeletonProfileHumanoid` + `-loop` clip naming |
-| `.unity.glb` | `unity.glb` | Unity `HumanDescription` + `*.unity_avatar.json` |
+| `.unity.glb` | `unity.glb` | Unity 3D `HumanDescription` + `*.unity_avatar.json` |
+| `.spritesheet.png` | `core.spritesheet2d` | Transparent 2D sprite sheet + sibling `*.atlas.json` (Godot/Unity/Pixi/Phaser) |
+| `.svg` / `.anim.svg` | `core.svg2d` | 2D vector contact sheet (`.svg`) or browser-playable SMIL `.anim.svg` (deforms `SkinnedMesh2D`) |
+| `.spine.json` | `bonedry-spine` | Spine 4.2 JSON (bones, slots, weighted meshes, animated IK target bones, drawOrder) |
+| `.godot2d.tscn` | `bonedry-godot` | Godot 4 2D `Skeleton2D` + weighted `Polygon2D` + `SkeletonModificationStack2D` + `AnimationPlayer` |
+| `.unity2d.json` | `bonedry-unity` | Unity 2D Animation Package skeleton, weights & clip JSON |
+| `.puffer2d.py` | `bonedry-puffer` | PufferLib 2D C-ABI (`bonedry_puffer_rig2d_*`) vectorized RL env |
+| `.bd2d.json` | `core.bd2d_json` | Lossless canonical BoneDry 2D Rig + Clip JSON |

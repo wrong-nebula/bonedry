@@ -30,6 +30,7 @@ dependencies = [
  "bonedry-render",
  "bonedry-robotics",
  "bonedry-solve",
+ "bonedry-spine",
  "bonedry-ue",
  "bonedry-unity",
  "bonedry-usd",
@@ -71,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "bonedry-bind",
  "bonedry-core",
+ "bonedry-solve",
  "serde",
 ]
 
@@ -92,6 +94,7 @@ version = "0.1.0"
 dependencies = [
  "bonedry-core",
  "bonedry-motion",
+ "serde_json",
 ]
 
 [[package]]
@@ -102,6 +105,7 @@ dependencies = [
  "bonedry-core",
  "bonedry-motion",
  "miniz_oxide",
+ "serde_json",
 ]
 
 [[package]]
@@ -120,6 +124,15 @@ dependencies = [
  "bonedry-bind",
  "bonedry-core",
  "serde",
+]
+
+[[package]]
+name = "bonedry-spine"
+version = "0.1.0"
+dependencies = [
+ "bonedry-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

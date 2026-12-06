@@ -9,13 +9,14 @@ name = "bonedry"
 path = "src/main.rs"
 
 [features]
-default = ["robotics", "puffer", "usd", "ue", "godot", "unity"]
+default = ["robotics", "puffer", "usd", "ue", "godot", "unity", "spine"]
 robotics = ["dep:bonedry-robotics"]
 puffer = ["dep:bonedry-puffer"]
 usd = ["dep:bonedry-usd"]
 ue = ["dep:bonedry-ue"]
 godot = ["dep:bonedry-godot"]
 unity = ["dep:bonedry-unity"]
+spine = ["dep:bonedry-spine"]
 
 [dependencies]
 bonedry-core = { workspace = true }
@@ -31,5 +32,6 @@ bonedry-usd = { workspace = true, optional = true }
 bonedry-ue = { workspace = true, optional = true }
 bonedry-godot = { workspace = true, optional = true }
 bonedry-unity = { workspace = true, optional = true }
+bonedry-spine = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
