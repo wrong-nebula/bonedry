@@ -3,6 +3,7 @@ pub mod coords;
 pub mod d2;
 pub mod glb_export;
 pub mod glb_import;
+mod glb_skin;
 pub mod registry;
 
 pub use bvh_import::{import_bvh_str, BvhImportOptions};
@@ -14,4 +15,5 @@ pub use d2::{
 };
 pub use glb_export::{export_glb_bytes, GlbExporter};
 pub use glb_import::{import_glb_animated_bytes, import_glb_bytes, ImportedPart};
+pub use glb_skin::{attach_skin_to_glb, SkinAttachOptions};
 pub use registry::AddonRegistry;
