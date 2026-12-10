@@ -414,3 +414,94 @@ fn point_to_segment_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
     (p - (a + ab * t)).length()
 }
+
+/// Optional rig-link allowlists and packing settings for geodesic binding.
+#[derive(Debug, Clone)]
+pub struct SkinConstraints {
+    pub allowed_joints: Option<Vec<LinkId>>,
+    /// One allowlist per mesh vertex, intersected with the global allowlist.
+    pub per_vertex_allowed: Option<Vec<Vec<LinkId>>>,
+    pub max_influences: usize,
+    /// Mesh-local weld radius for unifying coincident seam weights (`Some(0.0)` welds exact matches).
+    pub seam_weld_eps: Option<f64>,
+}
+
+impl Default for SkinConstraints {
+    fn default() -> Self {
+        Self {
+            allowed_joints: None,
+            per_vertex_allowed: None,
+            max_influences: 4,
+            seam_weld_eps: None,
+        }
+    }
+}
+
+/// Bind using the full geodesic distance cache so even joints outside the
+/// unconstrained top four can contribute. Welded vertices must share an allowed joint.
+pub fn bind_geodesic_voxel_constrained(
+    rig: &RigGraph,
+    mesh: Arc<TriMesh>,
+    mesh_rest_world: Transform,
+    joint_links: &[LinkId],
+    cfg: &GvbConfig,
+    constraints: &SkinConstraints,
+) -> Result<(SkinnedMesh, GvbDistanceCache), String> {
+    use crate::transfer::{pack_weights, seam_clusters, unify_clusters, validate_palette};
+
+    validate_palette(rig, joint_links)?;
+    let per_vertex = constraints.per_vertex_allowed.as_deref();
+    if per_vertex.is_some_and(|rows| rows.len() != mesh.positions.len()) {
+        return Err("per_vertex_allowed must contain one allowlist per mesh vertex".into());
+    }
+    let global: Vec<_> = joint_links.iter().copied().enumerate()
+        .filter(|(_, id)| constraints.allowed_joints.as_ref().is_none_or(|row| row.contains(id)))
+        .collect();
+    if global.is_empty() {
+        return Err("no allowed joint in the palette".into());
+    }
+    let eps = constraints.seam_weld_eps.filter(|eps| eps.is_finite() && *eps >= 0.0);
+    let mut local: Vec<&[LinkId]> = per_vertex.into_iter().flatten().map(Vec::as_slice).collect();
+    // Intersect before pruning: a common joint may be absent from every vertex's top four.
+    let clusters = eps.map(|eps| seam_clusters(&mesh.positions, eps)).unwrap_or_default();
+    let mut shared = Vec::new();
+    if let Some(rows) = per_vertex {
+        for group in &clusters {
+            let mut common = rows[group[0]].clone();
+            common.retain(|id| group.iter().all(|&v| rows[v].contains(id)));
+            shared.push(common);
+        }
+        for (group, common) in clusters.iter().zip(&shared) {
+            for &v in group {
+                local[v] = common;
+            }
+        }
+        for (v, row) in local.iter().enumerate() {
+            if !global.iter().any(|(_, id)| row.contains(id)) {
+                return Err(format!("vertex {v} has no allowed joint in the palette shared by its weld group"));
+            }
+        }
+    }
+    let bind_cfg = GvbConfig { compute_cor: false, ..cfg.clone() };
+    let (mut skinned, cache) = bind_geodesic_voxel(rig, mesh, mesh_rest_world, joint_links, &bind_cfg)?;
+    let alpha = cfg.stiffness.clamp(0.0, 1.0);
+    let mut entries = Vec::with_capacity(global.len());
+    for v in 0..cache.num_verts {
+        entries.clear();
+        for &(joint, id) in &global {
+            if local.get(v).is_some_and(|row| !row.contains(&id)) {
+                continue;
+            }
+            let d = cache.normalized_distances[joint * cache.num_verts + v];
+            let denom = (1.0 - alpha) * d + alpha * d * d;
+            entries.push((joint as u16, (1.0 / denom.max(1e-8)).powi(2)));
+        }
+        (skinned.joints[v], skinned.weights[v]) = pack_weights(&mut entries, constraints.max_influences)
+            .ok_or_else(|| format!("vertex {v} has no allowed joint in the palette shared by its weld group"))?;
+    }
+    unify_clusters(&mut skinned, &clusters, constraints.max_influences);
+    if cfg.compute_cor {
+        skinned.cor_centers = Some(crate::compute_cor_centers(&skinned));
+    }
+    Ok((skinned, cache))
+}
