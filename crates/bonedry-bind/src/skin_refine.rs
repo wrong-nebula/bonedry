@@ -30,9 +30,12 @@ pub enum RefineMethod {
     Pis,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefineConfig {
     pub method: RefineMethod,
+    /// Preserve the original packed influences at marked vertex indices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_vertices: Option<Vec<bool>>,
     /// Keep the result only if it passes the motion + improvement gate.
     pub gate: bool,
     /// Largest smoothing iteration count tried (candidates are 1, 2, 4, ... up to this).
@@ -57,6 +60,7 @@ impl Default for RefineConfig {
     fn default() -> Self {
         Self {
             method: RefineMethod::Smooth,
+            locked_vertices: None,
             gate: true,
             max_iterations: 32,
             step: 0.5,
@@ -182,11 +186,12 @@ pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) ->
         return unchanged(Vec::new(), None, "nothing to refine (fewer than 2 joints or no faces)".into());
     }
 
+    let locks = cfg.locked_vertices.as_deref().unwrap_or_default();
     if cfg.method == RefineMethod::Pis {
-        let smooth_cfg = RefineConfig { method: RefineMethod::Smooth, gate: true, ..*cfg };
+        let smooth_cfg = RefineConfig { method: RefineMethod::Smooth, gate: true, ..cfg.clone() };
         let baseline = refine_skin(rig, skinned, &smooth_cfg).1.fragility_reduction_pct;
         let out = PisProblem::new(rig, skinned).refine(&cfg.pis);
-        let s = score(rig, skinned, &before, with_dense_weights(skinned, &out.weights), out.best_step, cfg);
+        let s = score(rig, skinned, &before, pack_unlocked(skinned, &out.weights, locks), out.best_step, cfg);
         let reduction = percent_reduction(before.fragility.mean, s.2.fragility.mean);
         let beats = reduction > baseline + cfg.pis_margin_pct;
         let candidates = vec![s.0.clone()];
@@ -227,10 +232,10 @@ pub fn refine_skin(rig: &RigGraph, skinned: &SkinnedMesh, cfg: &RefineConfig) ->
     let mut done = 0usize;
     for &n in &schedule {
         while done < n {
-            dense = smooth_once(&dense, &neighbours, step);
+            dense = smooth_once(&dense, &neighbours, step, locks);
             done += 1;
         }
-        scored.push(score(rig, skinned, &before, with_dense_weights(skinned, &dense), n, cfg));
+        scored.push(score(rig, skinned, &before, pack_unlocked(skinned, &dense, locks), n, cfg));
     }
 
     let pick = if cfg.gate {
@@ -270,11 +275,11 @@ fn vertex_neighbours(skinned: &SkinnedMesh) -> Vec<Vec<usize>> {
     nb
 }
 
-fn smooth_once(w: &[Vec<f64>], nb: &[Vec<usize>], step: f64) -> Vec<Vec<f64>> {
+fn smooth_once(w: &[Vec<f64>], nb: &[Vec<usize>], step: f64, locks: &[bool]) -> Vec<Vec<f64>> {
     w.iter()
         .enumerate()
         .map(|(v, row)| {
-            if nb[v].is_empty() {
+            if nb[v].is_empty() || locks.get(v) == Some(&true) {
                 return row.clone();
             }
             let inv = 1.0 / nb[v].len() as f64;
@@ -289,8 +294,15 @@ fn smooth_once(w: &[Vec<f64>], nb: &[Vec<usize>], step: f64) -> Vec<Vec<f64>> {
 /// Copy of `skinned` with dense weights pruned to the top 4 influences (ties to the lower
 /// joint index), renormalized, and CoR centers recomputed when the input had them.
 pub fn with_dense_weights(skinned: &SkinnedMesh, dense: &[Vec<f64>]) -> SkinnedMesh {
+    pack_unlocked(skinned, dense, &[])
+}
+
+fn pack_unlocked(skinned: &SkinnedMesh, dense: &[Vec<f64>], locks: &[bool]) -> SkinnedMesh {
     let mut out = skinned.clone();
     for (v, row) in dense.iter().enumerate() {
+        if locks.get(v) == Some(&true) {
+            continue;
+        }
         let mut idx: Vec<usize> = (0..row.len()).collect();
         idx.sort_by(|&a, &b| row[b].total_cmp(&row[a]).then(a.cmp(&b)));
         let top: Vec<usize> = idx.into_iter().take(4).filter(|&j| row[j] > 0.0).collect();
@@ -414,7 +426,7 @@ mod tests {
     fn smoothing_preserves_partition_of_unity_before_pruning() {
         let (_, sm) = twist_arm(0.5, false);
         let nb = vertex_neighbours(&sm);
-        let w = smooth_once(&smooth_once(&dense_weights(&sm), &nb, 0.5), &nb, 0.5);
+        let w = smooth_once(&smooth_once(&dense_weights(&sm), &nb, 0.5, &[]), &nb, 0.5, &[]);
         for row in &w {
             assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-6);
         }

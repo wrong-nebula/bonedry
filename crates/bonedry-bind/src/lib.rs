@@ -9,6 +9,7 @@ pub mod rigid;
 pub mod skin;
 pub mod skin_metrics;
 pub mod skin_refine;
+pub mod transfer;
 pub mod tree;
 pub mod twist;
 
@@ -24,7 +25,7 @@ pub use d2::{
     deform_dual_complex_2d, deform_lbs_2d, deform_skinned_mesh_2d, recompute_rig2d_inertia,
     PartInput2D, Skin2DConfig, Skin2DMethod,
 };
-pub use gvb::{bind_geodesic_voxel, GvbConfig, GvbDistanceCache};
+pub use gvb::{bind_geodesic_voxel, bind_geodesic_voxel_constrained, GvbConfig, GvbDistanceCache, SkinConstraints};
 pub use inertia::compute_polyhedral_inertia;
 pub use props::{
     build_chest_prop_3d, build_door_prop_3d, build_quadruped_rig_3d, build_rope_3d,
@@ -37,5 +38,6 @@ pub use skin_metrics::{
     SkinQualityReport,
 };
 pub use skin_refine::{refine_skin, RefineConfig, RefineMethod, RefineReport};
+pub use transfer::{transfer_skin, unify_seams, TransferConfig};
 pub use tree::build_rootcause_tree_rig;
 pub use twist::{bake_twist_bones, TwistBakeSpec};
