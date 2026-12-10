@@ -1,13 +1,11 @@
 use crate::coords::{z_up_to_gltf_quat, z_up_to_gltf_vec3};
-use bonedry_core::{
-    Clip, ExportArtifact, ExportContext, ExporterAddon, Quat, RigGraph, Vec3,
-};
+use bonedry_core::{Clip, ExportArtifact, ExportContext, ExporterAddon, Quat, RigGraph, TriMesh};
 use serde_json::{json, Value};
 
-struct BinBuilder {
-    data: Vec<u8>,
-    buffer_views: Vec<Value>,
-    accessors: Vec<Value>,
+pub(super) struct BinBuilder {
+    pub(super) data: Vec<u8>,
+    pub(super) buffer_views: Vec<Value>,
+    pub(super) accessors: Vec<Value>,
 }
 
 impl BinBuilder {
@@ -91,7 +89,11 @@ impl BinBuilder {
         acc_idx
     }
 
-    fn push_vec4_f32(&mut self, vals: &[[f32; 4]], target: Option<u32>) -> usize {
+    pub(super) fn push_float_vectors<const N: usize>(
+        &mut self,
+        vals: &[[f32; N]],
+        target: Option<u32>,
+    ) -> usize {
         self.align4();
         let byte_offset = self.data.len();
         for v in vals {
@@ -115,12 +117,12 @@ impl BinBuilder {
             "bufferView": bv_idx,
             "componentType": 5126,
             "count": vals.len(),
-            "type": "VEC4"
+            "type": format!("VEC{N}")
         }));
         acc_idx
     }
 
-    fn push_vec4_u16(&mut self, vals: &[[u16; 4]], target: Option<u32>) -> usize {
+    pub(super) fn push_vec4_u16(&mut self, vals: &[[u16; 4]], target: Option<u32>) -> usize {
         self.align4();
         let byte_offset = self.data.len();
         for v in vals {
@@ -149,7 +151,7 @@ impl BinBuilder {
         acc_idx
     }
 
-    fn push_mat4_f32(&mut self, mats: &[[f32; 16]]) -> usize {
+    pub(super) fn push_mat4_f32(&mut self, mats: &[[f32; 16]]) -> usize {
         self.align4();
         let byte_offset = self.data.len();
         for m in mats {
@@ -199,6 +201,40 @@ impl BinBuilder {
         }));
         acc_idx
     }
+}
+
+fn add_surface_attributes(
+    bin: &mut BinBuilder,
+    mesh: &TriMesh,
+    attributes: &mut Value,
+) -> Result<(), String> {
+    for (semantic, count) in [
+        ("TEXCOORD_0", mesh.texcoords.len()),
+        ("TANGENT", mesh.tangents.len()),
+        ("COLOR_0", mesh.colors.len()),
+    ] {
+        if count != 0 && count != mesh.positions.len() {
+            return Err(format!(
+                "mesh '{}' {semantic} count differs from POSITION",
+                mesh.name
+            ));
+        }
+    }
+    if !mesh.texcoords.is_empty() {
+        attributes["TEXCOORD_0"] = json!(bin.push_float_vectors(&mesh.texcoords, Some(34962)));
+    }
+    if !mesh.tangents.is_empty() {
+        let tangents: Vec<_> = mesh
+            .tangents
+            .iter()
+            .map(|&[x, y, z, w]| [x, z, -y, w])
+            .collect();
+        attributes["TANGENT"] = json!(bin.push_float_vectors(&tangents, Some(34962)));
+    }
+    if !mesh.colors.is_empty() {
+        attributes["COLOR_0"] = json!(bin.push_float_vectors(&mesh.colors, Some(34962)));
+    }
+    Ok(())
 }
 
 /// Export `rig` + optional baked `clip` to a self-contained glTF 2.0 `.glb` binary.
@@ -272,13 +308,12 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
             }));
 
             let mesh_idx = meshes.len();
+            let mut attributes = json!({ "POSITION": pos_acc, "NORMAL": nrm_acc });
+            add_surface_attributes(&mut bin, mesh, &mut attributes)?;
             meshes.push(json!({
                 "name": mesh.name,
                 "primitives": [{
-                    "attributes": {
-                        "POSITION": pos_acc,
-                        "NORMAL": nrm_acc
-                    },
+                    "attributes": attributes,
                     "indices": idx_acc,
                     "material": mat_idx
                 }]
@@ -311,13 +346,12 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
                 let idx_acc = bin.push_indices_u32(&hull.indices);
 
                 let hull_mesh_idx = meshes.len();
+                let mut attributes = json!({ "POSITION": pos_acc, "NORMAL": nrm_acc });
+                add_surface_attributes(&mut bin, hull, &mut attributes)?;
                 meshes.push(json!({
                     "name": h_name,
                     "primitives": [{
-                        "attributes": {
-                            "POSITION": pos_acc,
-                            "NORMAL": nrm_acc
-                        },
+                        "attributes": attributes,
                         "indices": idx_acc
                     }]
                 }));
@@ -350,7 +384,7 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         let pos_acc = bin.push_vec3_f32(&pos_data, Some(34962), true);
         let nrm_acc = bin.push_vec3_f32(&nrm_data, Some(34962), false);
         let jnt_acc = bin.push_vec4_u16(&sm.joints, Some(34962));
-        let wgt_acc = bin.push_vec4_f32(&sm.weights, Some(34962));
+        let wgt_acc = bin.push_float_vectors(&sm.weights, Some(34962));
         let idx_acc = bin.push_indices_u32(&sm.mesh.indices);
 
         let mat_idx = materials.len();
@@ -364,15 +398,14 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         }));
 
         let mesh_idx = meshes.len();
+        let mut attributes = json!({
+            "POSITION": pos_acc, "NORMAL": nrm_acc, "JOINTS_0": jnt_acc, "WEIGHTS_0": wgt_acc
+        });
+        add_surface_attributes(&mut bin, &sm.mesh, &mut attributes)?;
         meshes.push(json!({
             "name": sm.name,
             "primitives": [{
-                "attributes": {
-                    "POSITION": pos_acc,
-                    "NORMAL": nrm_acc,
-                    "JOINTS_0": jnt_acc,
-                    "WEIGHTS_0": wgt_acc
-                },
+                "attributes": attributes,
                 "indices": idx_acc,
                 "material": mat_idx
             }]
@@ -571,10 +604,12 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
             }
         }));
         let mesh_idx = meshes.len();
+        let mut attributes = json!({ "POSITION": pos_acc, "NORMAL": nrm_acc });
+        add_surface_attributes(&mut bin, &prop.mesh, &mut attributes)?;
         meshes.push(json!({
             "name": prop.name,
             "primitives": [{
-                "attributes": { "POSITION": pos_acc, "NORMAL": nrm_acc },
+                "attributes": attributes,
                 "indices": idx_acc,
                 "material": mat_idx
             }]
@@ -634,7 +669,7 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
                     .collect();
 
                 let t_acc = bin.push_vec3_f32(&t_vals, None, false);
-                let r_acc = bin.push_vec4_f32(&r_vals, None);
+                let r_acc = bin.push_float_vectors(&r_vals, None);
 
                 let s_t = samplers.len();
                 samplers.push(json!({
@@ -781,26 +816,43 @@ pub fn export_glb_bytes(rig: &RigGraph, clip: Option<&Clip>) -> Result<Vec<u8>, 
         gltf["animations"] = json!(animations);
     }
 
-    let mut json_bytes = serde_json::to_vec(&gltf).map_err(|e| e.to_string())?;
+    pack_glb(&gltf, &bin.data, &[])
+}
+
+pub(super) fn pack_glb(
+    gltf: &Value,
+    bin: &[u8],
+    extra_chunks: &[(u32, &[u8])],
+) -> Result<Vec<u8>, String> {
+    let mut json_bytes = serde_json::to_vec(gltf).map_err(|e| e.to_string())?;
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');
     }
 
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.data.len();
+    let bin_pad = (4 - (bin.len() % 4)) % 4;
+    let bin_len = bin.len() + bin_pad;
+    let extra_len: usize = extra_chunks.iter().map(|(_, bytes)| 8 + bytes.len()).sum();
+    let total_len = 12 + 8 + json_bytes.len() + 8 + bin_len + extra_len;
+    let glb_len = u32::try_from(total_len).map_err(|_| "GLB exceeds the 32-bit file size limit")?;
     let mut glb = Vec::with_capacity(total_len);
     glb.extend_from_slice(b"glTF");
     glb.extend_from_slice(&2u32.to_le_bytes());
-    glb.extend_from_slice(&(total_len as u32).to_le_bytes());
+    glb.extend_from_slice(&glb_len.to_le_bytes());
 
     glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
     glb.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
     glb.extend_from_slice(&json_bytes);
 
-    glb.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
+    glb.extend_from_slice(&(bin_len as u32).to_le_bytes());
     glb.extend_from_slice(&0x004E_4942u32.to_le_bytes());
-    glb.extend_from_slice(&bin.data);
+    glb.extend_from_slice(bin);
+    glb.resize(glb.len() + bin_pad, 0);
 
-    let _ = Vec3::ZERO; // keep import clean
+    for &(kind, bytes) in extra_chunks {
+        glb.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&kind.to_le_bytes());
+        glb.extend_from_slice(bytes);
+    }
     Ok(glb)
 }
 

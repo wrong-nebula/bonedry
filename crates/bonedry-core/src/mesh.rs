@@ -46,6 +46,15 @@ pub struct TriMesh {
     pub normals: Vec<Vec3>,
     pub indices: Vec<[u32; 3]>,
     pub material: MaterialPbr,
+    /// First UV set, with one entry per vertex when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texcoords: Vec<[f32; 2]>,
+    /// Tangent XYZ and bitangent handedness, with one entry per vertex when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tangents: Vec<[f32; 4]>,
+    /// Linear RGBA vertex colors, with one entry per vertex when present.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[f32; 4]>,
 }
 
 impl TriMesh {
@@ -55,7 +64,7 @@ impl TriMesh {
             positions,
             normals: Vec::new(),
             indices,
-            material: MaterialPbr::default(),
+            ..Self::default()
         };
         mesh.recompute_normals();
         mesh
@@ -139,12 +148,24 @@ impl TriMesh {
             .iter()
             .map(|&n| tf.transform_dir(n).normalize_or_zero())
             .collect();
+        let reflected = tf.scale.x * tf.scale.y * tf.scale.z < 0.0;
         Self {
             name: self.name.clone(),
             positions,
             normals,
             indices: self.indices.clone(),
             material: self.material.clone(),
+            texcoords: self.texcoords.clone(),
+            tangents: self
+                .tangents
+                .iter()
+                .map(|&[x, y, z, w]| {
+                    let dir = Vec3::new(x as f64, y as f64, z as f64).comp_mul(tf.scale);
+                    let [x, y, z] = tf.transform_dir(dir).normalize_or_zero().to_f32_array();
+                    [x, y, z, if reflected { -w } else { w }]
+                })
+                .collect(),
+            colors: self.colors.clone(),
         }
     }
 

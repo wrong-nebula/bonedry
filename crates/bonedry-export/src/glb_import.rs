@@ -65,13 +65,8 @@ fn parse_lod_owner(name: &str) -> Option<(String, u8)> {
 }
 
 fn transform_mesh_by(mesh: &TriMesh, tf: &Transform) -> TriMesh {
-    let positions: Vec<Vec3> = mesh
-        .positions
-        .iter()
-        .map(|&p| tf.transform_point(p))
-        .collect();
-    let mut out = TriMesh::new(mesh.name.clone(), positions, mesh.indices.clone());
-    out.material = mesh.material.clone();
+    let mut out = mesh.transformed(tf);
+    out.recompute_normals();
     out
 }
 
@@ -158,7 +153,131 @@ fn accessor_slice<'a>(
     Ok((slice, count, comp_type, stride))
 }
 
-fn parse_node_local_tf(node: &Value) -> Transform {
+fn surface_view<'a>(
+    json: &Value,
+    bin: &'a [u8],
+    reference: &Value,
+    count: usize,
+    element_size: usize,
+) -> Result<(&'a [u8], usize), String> {
+    let view = reference["bufferView"]
+        .as_u64()
+        .and_then(|index| json["bufferViews"].get(index as usize))
+        .ok_or("missing surface attribute buffer view")?;
+    if view["buffer"].as_u64() != Some(0) {
+        return Err("surface attribute must reference the GLB BIN buffer".into());
+    }
+    let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let length = view["byteLength"]
+        .as_u64()
+        .ok_or("missing buffer view length")? as usize;
+    let offset = reference["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let stride = view["byteStride"].as_u64().unwrap_or(element_size as u64) as usize;
+    let required = count
+        .saturating_sub(1)
+        .saturating_mul(stride)
+        .saturating_add(element_size);
+    let bytes = bin
+        .get(start..)
+        .and_then(|bytes| bytes.get(..length))
+        .and_then(|bytes| bytes.get(offset..))
+        .filter(|bytes| stride >= element_size && bytes.len() >= required)
+        .ok_or("surface attribute exceeds its buffer view")?;
+    Ok((bytes, stride))
+}
+
+fn append_surface_attribute<const N: usize>(
+    channel: &mut Vec<[f32; N]>,
+    json: &Value,
+    bin: &[u8],
+    primitive: &Value,
+    semantic: &str,
+    vertices: std::ops::Range<usize>,
+    fill: [f32; N],
+) -> Result<(), String> {
+    let Some(index) = primitive["attributes"][semantic].as_u64() else {
+        if !channel.is_empty() {
+            channel.resize(vertices.end, fill);
+        }
+        return Ok(());
+    };
+    let accessor = json["accessors"]
+        .get(index as usize)
+        .ok_or_else(|| format!("missing {semantic} accessor"))?;
+    if accessor["count"].as_u64() != Some(vertices.len() as u64) {
+        return Err(format!("{semantic} accessor count differs from POSITION"));
+    }
+    let width = match accessor["type"].as_str() {
+        Some("VEC2") if N == 2 => 2,
+        Some("VEC3") if semantic == "COLOR_0" => 3,
+        Some("VEC4") if N == 4 => 4,
+        _ => return Err(format!("invalid {semantic} accessor type")),
+    };
+    let component = accessor["componentType"].as_u64().unwrap_or(0);
+    let normalized = accessor["normalized"].as_bool().unwrap_or(false);
+    let size = match component {
+        5126 if !normalized => 4,
+        5121 if normalized && semantic != "TANGENT" => 1,
+        5123 if normalized && semantic != "TANGENT" => 2,
+        _ => return Err(format!("unsupported {semantic} component type {component}")),
+    };
+    let decode = |bytes: &[u8], offset: usize| -> Result<[f32; N], String> {
+        let mut value = fill;
+        for (i, slot) in value[..width].iter_mut().enumerate() {
+            let offset = offset + i * size;
+            *slot = match component {
+                5121 => f32::from(bytes[offset]) / 255.0,
+                5123 => f32::from(read_u16_le(bytes, offset)?) / 65535.0,
+                _ => read_f32_le(bytes, offset)?,
+            };
+        }
+        if semantic == "TANGENT" {
+            (value[1], value[2]) = (-value[2], value[1]);
+        }
+        Ok(value)
+    };
+    channel.resize(vertices.start, fill);
+    if accessor.get("bufferView").is_some() {
+        let (bytes, stride) = surface_view(json, bin, accessor, vertices.len(), width * size)?;
+        for i in 0..vertices.len() {
+            channel.push(decode(bytes, i * stride)?);
+        }
+    } else {
+        let mut zero = fill;
+        zero[..width].fill(0.0);
+        channel.resize(vertices.end, zero);
+    }
+    if let Some(sparse) = accessor.get("sparse") {
+        let count = sparse["count"]
+            .as_u64()
+            .filter(|&count| count > 0 && count <= vertices.len() as u64)
+            .ok_or("invalid sparse surface attribute count")? as usize;
+        let index_size = match sparse["indices"]["componentType"].as_u64() {
+            Some(5121) => 1,
+            Some(5123) => 2,
+            Some(5125) => 4,
+            _ => return Err("invalid sparse surface attribute index type".into()),
+        };
+        let (indices, index_stride) = surface_view(json, bin, &sparse["indices"], count, index_size)?;
+        let (values, stride) = surface_view(json, bin, &sparse["values"], count, width * size)?;
+        let channel = &mut channel[vertices];
+        for i in 0..count {
+            let offset = i * index_stride;
+            let index = match index_size {
+                1 => u32::from(indices[offset]),
+                2 => u32::from(read_u16_le(indices, offset)?),
+                _ => read_u32_le(indices, offset)?,
+            } as usize;
+            let slot = channel
+                .get_mut(index)
+                .ok_or("sparse surface attribute index exceeds POSITION count")?;
+            *slot = decode(values, i * stride)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_node_local_tf(node: &Value) -> Transform {
     if let Some(m) = node.get("matrix").and_then(|v| v.as_array()) {
         if m.len() == 16 {
             let vals: Vec<f64> = m.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
@@ -311,6 +430,9 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
 
                 let mut positions = Vec::new();
                 let mut indices = Vec::new();
+                let mut texcoords = Vec::new();
+                let mut tangents = Vec::new();
+                let mut colors = Vec::new();
                 let mut mat = MaterialPbr::default();
 
                 if let Some(prims) = mesh_val["primitives"].as_array() {
@@ -335,6 +457,34 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                             );
                             positions.push(gltf_to_z_up_vec3(v_yup));
                         }
+                        let vertices = base_v as usize..positions.len();
+                        append_surface_attribute(
+                            &mut texcoords,
+                            &json,
+                            bin_bytes,
+                            prim,
+                            "TEXCOORD_0",
+                            vertices.clone(),
+                            [0.0; 2],
+                        )?;
+                        append_surface_attribute(
+                            &mut tangents,
+                            &json,
+                            bin_bytes,
+                            prim,
+                            "TANGENT",
+                            vertices.clone(),
+                            [1.0, 0.0, 0.0, 1.0],
+                        )?;
+                        append_surface_attribute(
+                            &mut colors,
+                            &json,
+                            bin_bytes,
+                            prim,
+                            "COLOR_0",
+                            vertices,
+                            [1.0; 4],
+                        )?;
 
                         if let Some(idx_acc) = prim["indices"].as_u64().map(|v| v as usize) {
                             let (islice, icount, icomp, _) =
@@ -389,6 +539,9 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
 
                 let mut tri_mesh = TriMesh::new(name.clone(), positions, indices);
                 tri_mesh.material = mat;
+                tri_mesh.texcoords = texcoords;
+                tri_mesh.tangents = tangents;
+                tri_mesh.colors = colors;
 
                 let mut rest_zup = Transform {
                     pos: gltf_to_z_up_vec3(world_yup.pos),
@@ -397,14 +550,13 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                 };
                 // Bake non-unit scale directly into mesh vertices so rigid-body XPBD stays exact
                 if (rest_zup.scale - Vec3::ONE).length_sq() > 1e-10 {
-                    for p in &mut tri_mesh.positions {
-                        *p = Vec3::new(
-                            p.x * rest_zup.scale.x,
-                            p.y * rest_zup.scale.y,
-                            p.z * rest_zup.scale.z,
-                        );
-                    }
-                    tri_mesh.recompute_normals();
+                    tri_mesh = transform_mesh_by(
+                        &tri_mesh,
+                        &Transform {
+                            scale: rest_zup.scale,
+                            ..Transform::IDENTITY
+                        },
+                    );
                     rest_zup.scale = Vec3::ONE;
                 }
 
