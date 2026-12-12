@@ -71,6 +71,12 @@ fn parse_attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+/// True when a paint value explicitly means "paint nothing".
+fn is_none_paint(s: &str) -> bool {
+    let s = s.trim();
+    s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("transparent")
+}
+
 fn parse_color_hex(s: &str) -> Option<[f32; 4]> {
     let s = s.trim();
     if s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("transparent") {
@@ -807,6 +813,9 @@ pub fn parse_svg_str(svg: &str, opts: &SvgImportOptions) -> Result<Vec<SvgPart>,
             if let Some(fill_s) = resolve_style_attr(tag_body, "fill") {
                 if let Some(rgba) = parse_color_hex(fill_s) {
                     mesh.style.fill = rgba;
+                } else if is_none_paint(fill_s) {
+                    // `fill="none"` paints nothing, so it must not keep the inherited group fill.
+                    mesh.style.fill[3] = 0.0;
                 }
             }
             if let Some(st) = parent.stroke {

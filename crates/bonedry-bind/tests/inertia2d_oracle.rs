@@ -3,6 +3,7 @@ use bonedry_bind::{
     compute_shape2d_inertia, decompose_convex_2d, deform_skinned_mesh_2d, Skin2DConfig,
     Skin2DMethod,
 };
+use bonedry_core::d2::{parse_svg_str, SvgImportOptions};
 use bonedry_core::{DeformMode2D, Mesh2D, Rig2D, Rot2, Shape2D, Transform2D, Vec2};
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -116,4 +117,30 @@ fn skinning_2d_geodesic_and_harmonic_preserve_rest_and_weights() {
         let max_y = bent_verts.iter().map(|v| v.y).fold(f64::NEG_INFINITY, f64::max);
         assert!(max_y > 0.25, "tip vertices should bend upward, got max_y={max_y}");
     }
+}
+
+#[test]
+fn svg_import_fill_none_clears_inherited_group_fill() {
+    // `<g fill>` must be inherited by children, but a child that explicitly says
+    // `fill="none"` paints nothing at all - it must not silently keep the group colour.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <g fill="#ff0000">
+    <rect id="filled_child" x="0" y="0" width="40" height="40"/>
+    <rect id="hollow_child" x="50" y="50" width="40" height="40" fill="none"/>
+  </g>
+</svg>"##;
+    let parts = parse_svg_str(svg, &SvgImportOptions::default()).expect("svg should import");
+    let filled = parts.iter().find(|p| p.name == "filled_child").expect("filled_child missing");
+    let hollow = parts.iter().find(|p| p.name == "hollow_child").expect("hollow_child missing");
+
+    assert_eq!(
+        filled.mesh.style.fill,
+        [1.0, 0.0, 0.0, 1.0],
+        "child without fill must inherit the group fill"
+    );
+    assert!(
+        hollow.mesh.style.fill[3] == 0.0,
+        "fill=\"none\" must clear the inherited group fill, got {:?}",
+        hollow.mesh.style.fill
+    );
 }
