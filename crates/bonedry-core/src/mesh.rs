@@ -2,6 +2,7 @@ use crate::math::{Aabb, Transform, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
@@ -39,6 +40,56 @@ impl Default for MaterialPbr {
     }
 }
 
+/// glTF data of an imported mesh that BoneDry does not interpret but writes back on GLB export.
+/// It is only valid while the vertex and triangle order of the mesh is unchanged.
+#[derive(Debug, Clone)]
+pub struct GltfSurface {
+    /// Source primitives, as consecutive vertex and triangle ranges of the mesh.
+    pub primitives: Vec<GltfPrimitive>,
+    /// `TriMesh::material` as imported. If the two differ, the mesh was recoloured and the
+    /// imported materials no longer apply.
+    pub imported_material: MaterialPbr,
+    /// Shared by all meshes of the source file.
+    pub library: Arc<GltfLibrary>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GltfPrimitive {
+    pub vertices: usize,
+    pub triangles: usize,
+    pub material: Option<usize>,
+    pub attributes: Vec<GltfAttribute>,
+}
+
+/// Raw vertex attribute (`TEXCOORD_n`, `COLOR_n` or `TANGENT`), stored with a 4-byte aligned stride.
+#[derive(Debug, Clone)]
+pub struct GltfAttribute {
+    pub name: String,
+    pub component_type: u64,
+    pub normalized: bool,
+    pub kind: String,
+    pub stride: usize,
+    pub data: Vec<u8>,
+}
+
+/// Material tables of a source GLB.
+#[derive(Debug, Clone, Default)]
+pub struct GltfLibrary {
+    /// The `materials`, `textures`, `samplers`, `images` and `extensionsRequired` arrays.
+    pub json: serde_json::Value,
+    /// Embedded bytes per image; `None` if it is not embedded.
+    pub images: Vec<Option<Vec<u8>>>,
+}
+
+impl GltfSurface {
+    /// Tangents depend on the shape and orientation of the mesh. Engines regenerate missing ones.
+    pub fn drop_tangents(&mut self) {
+        for p in &mut self.primitives {
+            p.attributes.retain(|a| a.name != "TANGENT");
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TriMesh {
     pub name: String,
@@ -46,6 +97,8 @@ pub struct TriMesh {
     pub normals: Vec<Vec3>,
     pub indices: Vec<[u32; 3]>,
     pub material: MaterialPbr,
+    #[serde(skip)]
+    pub surface: Option<GltfSurface>,
 }
 
 impl TriMesh {
@@ -56,6 +109,7 @@ impl TriMesh {
             normals: Vec::new(),
             indices,
             material: MaterialPbr::default(),
+            surface: None,
         };
         mesh.recompute_normals();
         mesh
@@ -139,12 +193,17 @@ impl TriMesh {
             .iter()
             .map(|&n| tf.transform_dir(n).normalize_or_zero())
             .collect();
+        let mut surface = self.surface.clone();
+        if let Some(s) = &mut surface {
+            s.drop_tangents();
+        }
         Self {
             name: self.name.clone(),
             positions,
             normals,
             indices: self.indices.clone(),
             material: self.material.clone(),
+            surface,
         }
     }
 
