@@ -1,9 +1,11 @@
 use crate::coords::{gltf_to_z_up_quat, gltf_to_z_up_vec3};
 use bonedry_core::{
-    Clip, JointKind, Link, LinkId, LinkTrack, MassProperties, MaterialPbr, Mat3, Quat, RigGraph,
-    SkinBinding, Transform, TriMesh, Vec3,
+    Clip, GltfAttribute, GltfLibrary, GltfPrimitive, GltfSurface, JointKind, Link, LinkId,
+    LinkTrack, MassProperties, MaterialPbr, Mat3, Quat, RigGraph, SkinBinding, Transform, TriMesh,
+    Vec3,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct ImportedPart {
@@ -158,6 +160,65 @@ fn accessor_slice<'a>(
     Ok((slice, count, comp_type, stride))
 }
 
+/// Read an optional vertex attribute without interpreting it. Malformed or unsupported data gives
+/// `None`: BoneDry does not need it, so it must not fail the import.
+fn read_attribute(json: &Value, bin: &[u8], name: &str, acc: &Value, vertices: usize) -> Option<GltfAttribute> {
+    let acc = json["accessors"].get(acc.as_u64()? as usize)?;
+    if acc.get("sparse").is_some() || acc["count"].as_u64()? != vertices as u64 {
+        return None;
+    }
+    let kind = acc["type"].as_str()?;
+    let component_type = acc["componentType"].as_u64()?;
+    let normalized = acc["normalized"].as_bool().unwrap_or(false);
+    let width = match (name.split('_').next()?, kind) {
+        ("TEXCOORD", "VEC2") => 2,
+        ("NORMAL", "VEC3") | ("COLOR", "VEC3") => 3,
+        ("TANGENT", "VEC4") | ("COLOR", "VEC4") => 4,
+        _ => return None,
+    };
+    // Only what core glTF allows; other formats need KHR_mesh_quantization.
+    let size = width * match (component_type, normalized) {
+        (5126, _) => 4,
+        (5121, true) => 1,
+        (5123, true) => 2,
+        _ => return None,
+    };
+    let view = json["bufferViews"].get(acc["bufferView"].as_u64()? as usize)?;
+    let offset = |v: &Value| v["byteOffset"].as_u64().unwrap_or(0) as usize;
+    let start = offset(view).checked_add(offset(acc))?;
+    let step = view["byteStride"].as_u64().map_or(size, |s| s as usize);
+    let stride = size.next_multiple_of(4);
+    let mut data = Vec::new();
+    for i in 0..vertices {
+        let at = i.checked_mul(step)?.checked_add(start)?;
+        data.extend_from_slice(bin.get(at..at.checked_add(size)?)?);
+        data.resize((i + 1) * stride, 0);
+    }
+    Some(GltfAttribute {
+        name: name.to_string(),
+        component_type,
+        normalized,
+        kind: kind.to_string(),
+        stride,
+        data,
+    })
+}
+
+fn read_library(json: &Value, bin: &[u8]) -> GltfLibrary {
+    let mut lib = json!({});
+    for table in ["materials", "textures", "samplers", "images", "extensionsRequired"] {
+        lib[table] = json[table].clone();
+    }
+    let images = json["images"].as_array().map_or(&[][..], Vec::as_slice).iter().map(|image| {
+        let view = json["bufferViews"].get(image["bufferView"].as_u64()? as usize)?;
+        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let end = start.checked_add(view["byteLength"].as_u64()? as usize)?;
+        Some(bin.get(start..end)?.to_vec())
+    });
+    let images = images.collect();
+    GltfLibrary { json: lib, images }
+}
+
 fn parse_node_local_tf(node: &Value) -> Transform {
     if let Some(m) = node.get("matrix").and_then(|v| v.as_array()) {
         if m.len() == 16 {
@@ -254,6 +315,8 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
     let meshes = json["meshes"].as_array().cloned().unwrap_or_default();
     let materials = json["materials"].as_array().cloned().unwrap_or_default();
 
+    let library = Arc::new(read_library(&json, bin_bytes));
+
     // Determine root nodes from active scene or unparented nodes
     let mut root_indices: Vec<usize> = Vec::new();
     if let Some(scenes) = json["scenes"].as_array() {
@@ -312,10 +375,13 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                 let mut positions = Vec::new();
                 let mut indices = Vec::new();
                 let mut mat = MaterialPbr::default();
+                let mut imported_normals: Vec<Option<Vec3>> = Vec::new();
+                let mut primitives: Vec<GltfPrimitive> = Vec::new();
 
                 if let Some(prims) = mesh_val["primitives"].as_array() {
                     for prim in prims {
                         let base_v = positions.len() as u32;
+                        let base_t = indices.len();
                         let pos_acc = prim["attributes"]["POSITION"]
                             .as_u64()
                             .ok_or("glTF primitive missing POSITION")?
@@ -360,6 +426,37 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                             }
                         }
 
+                        let read = |name: &str, acc: &Value| {
+                            read_attribute(&json, bin_bytes, name, acc, count)
+                        };
+                        let normals = read("NORMAL", &prim["attributes"]["NORMAL"])
+                            .filter(|a| a.component_type == 5126);
+                        let mut attributes = Vec::new();
+                        for (name, acc) in prim["attributes"].as_object().into_iter().flatten() {
+                            if name.starts_with("TEXCOORD_")
+                                || name.starts_with("COLOR_")
+                                || (name == "TANGENT" && normals.is_some())
+                            {
+                                attributes.extend(read(name, acc));
+                            }
+                        }
+                        match normals {
+                            Some(a) => imported_normals.extend(a.data.chunks_exact(12).map(|c| {
+                                let f = |i: usize| f32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]) as f64;
+                                let n = Vec3::new(f(0), f(4), f(8));
+                                let valid = n.length_sq() > 0.5 && n.length_sq() < 2.0;
+                                valid.then(|| gltf_to_z_up_vec3(n))
+                            })),
+                            None => imported_normals.resize(positions.len(), None),
+                        }
+                        primitives.push(GltfPrimitive {
+                            vertices: count,
+                            triangles: indices.len() - base_t,
+                            material: prim["material"].as_u64().map(|m| m as usize)
+                                .filter(|&m| m < materials.len()),
+                            attributes,
+                        });
+
                         if let Some(mi) = prim["material"].as_u64().map(|v| v as usize) {
                             if let Some(mv) = materials.get(mi) {
                                 if let Some(mname) = mv["name"].as_str() {
@@ -388,7 +485,14 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                 }
 
                 let mut tri_mesh = TriMesh::new(name.clone(), positions, indices);
-                tri_mesh.material = mat;
+                tri_mesh.material = mat.clone();
+                if primitives.iter().any(|p| p.material.is_some() || !p.attributes.is_empty()) {
+                    tri_mesh.surface = Some(GltfSurface {
+                        primitives,
+                        imported_material: mat,
+                        library: Arc::clone(&library),
+                    });
+                }
 
                 let mut rest_zup = Transform {
                     pos: gltf_to_z_up_vec3(world_yup.pos),
@@ -405,7 +509,21 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<Vec<ImportedPart>, String> {
                         );
                     }
                     tri_mesh.recompute_normals();
+                    let s = rest_zup.scale;
+                    for n in imported_normals.iter_mut().flatten() {
+                        *n = Vec3::new(n.x / s.x, n.y / s.y, n.z / s.z);
+                    }
+                    let uniform = s.x > 0.0 && (s.y / s.x - 1.0).abs() < 1e-6 && (s.z / s.x - 1.0).abs() < 1e-6;
+                    if let (false, Some(surface)) = (uniform, &mut tri_mesh.surface) {
+                        surface.drop_tangents();
+                    }
                     rest_zup.scale = Vec3::ONE;
+                }
+                for (n, imported) in tri_mesh.normals.iter_mut().zip(imported_normals) {
+                    let unit = imported.map_or(Vec3::ZERO, |v| v.normalize_or_zero());
+                    if unit.length_sq() > 0.5 {
+                        *n = unit;
+                    }
                 }
 
                 out_parts.push(ImportedPart {
