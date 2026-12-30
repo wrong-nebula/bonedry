@@ -160,7 +160,27 @@ pub fn generate_run_cycle_3d(
     speed: f64,
     stride: f64,
 ) -> Clip {
-    let mut clip = generate_walk_cycle(
+    generate_run_cycle_3d_opts(rig, name, fps, speed, stride, 0.78, 0.14, 0.055)
+}
+
+/// Variant of [`generate_run_cycle_3d`] exposing the athletic stride-wheel gait
+/// knobs: `arm_swing_rad` (counter-swing amplitude of the upper arms), `lean_gain`
+/// (forward torso lean gain, scaled by `speed` and capped at 2.5 m/s) and
+/// `bounce_m` (vertical pelvis bob amplitude). The defaults reproduce the
+/// historical hardcodes of [`generate_run_cycle_3d`].
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn generate_run_cycle_3d_opts(
+    rig: &RigGraph,
+    name: impl Into<String>,
+    fps: f64,
+    speed: f64,
+    stride: f64,
+    arm_swing_rad: f64,
+    lean_gain: f64,
+    bounce_m: f64,
+) -> Clip {
+    generate_run_cycle_3d_full(
         rig,
         name,
         fps,
@@ -168,12 +188,25 @@ pub fn generate_run_cycle_3d(
             speed_mps: speed.max(1.5),
             stride_length_m: stride.max(0.8),
             step_height_m: 0.16,
-            bounce_m: 0.055,
-            lean_gain: 0.14,
-            arm_swing_rad: 0.78,
+            bounce_m,
+            lean_gain,
+            arm_swing_rad,
             ..StrideWheelConfig::default()
         },
-    );
+    )
+}
+
+/// Full-config variant of [`generate_run_cycle_3d`]: takes a complete
+/// [`StrideWheelConfig`] (duty factor, sway amplitude, grounded stance included)
+/// and attaches the standard run footstep gameplay events.
+#[must_use]
+pub fn generate_run_cycle_3d_full(
+    rig: &RigGraph,
+    name: impl Into<String>,
+    fps: f64,
+    cfg: &StrideWheelConfig,
+) -> Clip {
+    let mut clip = generate_walk_cycle(rig, name, fps, cfg);
     clip.events.push(AnimEvent {
         time: clip.duration * 0.25,
         name: "footstep_L".into(),
@@ -185,6 +218,49 @@ pub fn generate_run_cycle_3d(
         value: Some("run".into()),
     });
     clip
+}
+
+/// Resolve a strike-chain bone with backwards-compatible fallbacks: exact name
+/// first (legacy rigs like `upper_arm_R`), then case-insensitive name match
+/// (lowercase rigs like `upper_arm_r`), then semantic-tag match (`arm_R`,
+/// `hand_R`, ...) preferring link names that contain `hint` (e.g. `"upper"`,
+/// `"fore"`). When `avoid` is set, that link is always excluded from tag
+/// candidates (the exact/case-insensitive passes still match it), so a later
+/// chain-bone lookup never reuses an already-resolved bone. Edge case: a rig
+/// with two same-tag bones may hand the second one to the later lookup —
+/// e.g. two `arm_R`-tagged bones and no `hand_R` bone resolve the strike
+/// forearm to the remaining (second shoulder) bone via the `cands[0]`
+/// fallback.
+fn flex_link(
+    rig: &RigGraph,
+    exact: &str,
+    tags: &[&str],
+    hint: &str,
+    avoid: Option<LinkId>,
+) -> Option<LinkId> {
+    if let Some(id) = rig.link_id(exact) {
+        return Some(id);
+    }
+    if let Some(l) = rig.links.iter().find(|l| l.name.eq_ignore_ascii_case(exact)) {
+        return Some(l.id);
+    }
+    for tag in tags {
+        let mut cands = rig.links_with_tag(tag);
+        if let Some(av) = avoid {
+            cands.retain(|&id| id != av);
+        }
+        if cands.is_empty() {
+            continue;
+        }
+        if let Some(&id) = cands
+            .iter()
+            .find(|&&id| rig.links[id.0].name.to_ascii_lowercase().contains(hint))
+        {
+            return Some(id);
+        }
+        return Some(cands[0]);
+    }
+    None
 }
 
 /// Generate a 4-beat 3D melee swing attack (anticipation -> active strike -> hitstop -> recovery)
@@ -199,6 +275,27 @@ pub fn generate_swing_attack_3d(
     damage: f64,
     reach_radius: f64,
 ) -> Clip {
+    generate_swing_attack_3d_opts(rig, name, duration, fps, arm, damage, reach_radius, 1.0)
+}
+
+/// Variant of [`generate_swing_attack_3d`] with a lunge scale. `lunge_scale = 0.0`
+/// makes the attack fully in-place: hips translation stays at rest on every axis
+/// AND the root pelvis yaw twist is neutralized (so planted feet never slide).
+/// `1.0` (default) reproduces the original forward push and root twist; values in
+/// between scale both root motions proportionally. Torso lean and strike
+/// rotations are unaffected.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn generate_swing_attack_3d_opts(
+    rig: &RigGraph,
+    name: impl Into<String>,
+    duration: f64,
+    fps: f64,
+    arm: &str,
+    damage: f64,
+    reach_radius: f64,
+    lunge_scale: f64,
+) -> Clip {
     let dur = duration.max(0.35);
     let mut clip = Clip::new(name, dur, fps, false);
     let n = clip.num_frames();
@@ -206,13 +303,27 @@ pub fn generate_swing_attack_3d(
 
     let is_left = arm.eq_ignore_ascii_case("left") || arm.eq_ignore_ascii_case("l");
     let sign = if is_left { -1.0 } else { 1.0 };
-    let strike_uarm = rig.link_id(if is_left { "upper_arm_L" } else { "upper_arm_R" });
-    let strike_farm = rig.link_id(if is_left { "forearm_L" } else { "forearm_R" });
-    let off_uarm = rig.link_id(if is_left { "upper_arm_R" } else { "upper_arm_L" });
+    let side = if is_left { "L" } else { "R" };
+    let off_side = if is_left { "R" } else { "L" };
+    let arm_tag = format!("arm_{side}");
+    let hand_tag = format!("hand_{side}");
+    let off_arm_tag = format!("arm_{off_side}");
+    let strike_uarm = flex_link(rig, &format!("upper_arm_{side}"), &[arm_tag.as_str()], "upper", None);
+    let strike_farm = flex_link(
+        rig,
+        &format!("forearm_{side}"),
+        &[arm_tag.as_str(), hand_tag.as_str()],
+        "fore",
+        strike_uarm,
+    );
+    let off_uarm = flex_link(rig, &format!("upper_arm_{off_side}"), &[off_arm_tag.as_str()], "upper", None);
     let spine = rig.link_id("spine");
     let chest = rig.link_id("chest");
     let head = rig.link_id("head");
-    let pelvis = rig.link_id("pelvis").unwrap_or(rig.root);
+    let pelvis = rig
+        .link_id("pelvis")
+        .or_else(|| rig.links_with_tag("pelvis").first().copied())
+        .unwrap_or(rig.root);
 
     let t_wind = 0.28;
     let t_strike = 0.46;
@@ -240,8 +351,15 @@ pub fn generate_swing_attack_3d(
         d.insert(
             pelvis,
             (
-                Vec3::new(0.08 * lunge, 0.0, -0.04 * lunge_mag),
-                Quat::from_axis_angle(Vec3::Z, sign * 0.24 * swing),
+                Vec3::new(
+                    0.08 * lunge * lunge_scale,
+                    0.0,
+                    -0.04 * lunge_mag * lunge_scale,
+                ),
+                // Root engagement scales with the lunge: at lunge_scale = 0 the
+                // root stays fully at rest (no push, no yaw twist) so planted
+                // feet never slide.
+                Quat::from_axis_angle(Vec3::Z, sign * 0.24 * swing * lunge_scale),
             ),
         );
         if let Some(s) = spine {

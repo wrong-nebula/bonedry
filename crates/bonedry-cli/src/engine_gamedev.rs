@@ -13,9 +13,9 @@ use bonedry_motion::{
     apply_root_motion_3d, apply_squash_stretch_3d, apply_stepped_3d, apply_two_hand_grip_3d,
     clean_mocap_3d, compose_pair_scene_3d, generate_actuate, generate_crouch_walk_3d,
     generate_dodge_roll_3d, generate_hit_react_3d, generate_idle_breathe_3d, generate_jump_arc_3d,
-    generate_quadruped_gait_3d, generate_ragdoll_death_3d, generate_run_cycle_3d,
-    generate_strafe_pack_3d, generate_swing_attack_3d, mirror_clip_3d, retarget_clip_3d,
-    CleanMocapConfig,
+    generate_quadruped_gait_3d, generate_ragdoll_death_3d, generate_run_cycle_3d_full,
+    generate_strafe_pack_3d, generate_swing_attack_3d_opts, mirror_clip_3d, retarget_clip_3d,
+    CleanMocapConfig, StrideWheelConfig,
 };
 use bonedry_solve::{simulate_cloth_3d, simulate_grooms_3d, ClothSim3DConfig, XpbdConfig};
 use std::collections::HashMap;
@@ -476,7 +476,63 @@ impl BoneDryEngine {
                     .transpose()?
                     .unwrap_or(1.25)
                     * sc;
-                let c = generate_run_cycle_3d(&rig, name.clone(), fps, speed, stride);
+                // Athletic gait knobs. Defaults keep the historical hardcodes, so
+                // existing scripts are unaffected.
+                let arm_swing = get_kw(&call.args, "arm_swing")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.78);
+                let lean = get_kw(&call.args, "lean")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.14);
+                // Vertical pelvis bob. Explicit values are in script units (scaled);
+                // the default keeps the historical 0.055 hardcode UNSCALED, so
+                // `units("cm")` gaits are unchanged.
+                let bounce = get_kw(&call.args, "bounce")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .map(|v| v * sc)
+                    .unwrap_or(0.055);
+                // Duty factor (stance fraction of the cycle; 0.5 historical default,
+                // ~0.3 for a real run), lateral pelvis sway amplitude (m) and grounded
+                // stance clamp. Sway explicit values are scaled; the default keeps the
+                // historical 0.018 hardcode UNSCALED.
+                let duty = get_kw(&call.args, "duty")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.5);
+                let sway = get_kw(&call.args, "sway")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .map(|v| v * sc)
+                    .unwrap_or(0.018);
+                let grounded = get_kw(&call.args, "grounded")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(false);
+                let seam_phase = get_kw(&call.args, "seam_phase")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.25);
+                let c = generate_run_cycle_3d_full(
+                    &rig,
+                    name.clone(),
+                    fps,
+                    &StrideWheelConfig {
+                        speed_mps: speed.max(1.5),
+                        stride_length_m: stride.max(0.8),
+                        step_height_m: 0.16,
+                        bounce_m: bounce,
+                        lean_gain: lean,
+                        arm_swing_rad: arm_swing,
+                        duty,
+                        sway_m: sway,
+                        grounded_stance: grounded,
+                        seam_phase,
+                        ..StrideWheelConfig::default()
+                    },
+                );
                 Ok(RuntimeVal::ClipBuilder {
                     rig,
                     name,
@@ -514,7 +570,14 @@ impl BoneDryEngine {
                     .transpose()?
                     .unwrap_or(0.22)
                     * sc;
-                let c = generate_swing_attack_3d(&rig, name.clone(), duration, fps, arm, damage, radius);
+                // Lunge scale: 1.0 (default) keeps the original pelvis push;
+                // 0.0 makes the attack fully in-place (zero hips translation).
+                let lunge = get_kw(&call.args, "lunge")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(1.0);
+                let c =
+                    generate_swing_attack_3d_opts(&rig, name.clone(), duration, fps, arm, damage, radius, lunge);
                 Ok(RuntimeVal::ClipBuilder {
                     rig,
                     name,

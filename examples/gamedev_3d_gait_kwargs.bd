@@ -1,0 +1,27 @@
+// Lively gait kwargs demo: `walk_cycle(arm_swing/duty/sway/grounded/seam_phase=...)` and
+// `run_cycle(arm_swing/lean/bounce/duty/sway/grounded/seam_phase=...)`.
+// Defaults keep the historical hardcodes (0.42 walk / 0.78 run arms, 0.14 run lean, 0.055 run bounce,
+// duty 0.5, sway 0.018, grounded=false, seam_phase=0.25); here they are raised/tuned for a cartoony,
+// energetic gait. `duty=0.65` makes the walk stance cover 65% of the cycle (human-like double
+// support); `grounded=true` clamps the pelvis so stance ankle targets stay within leg reach —
+// planted soles touch the ground for the whole stance phase instead of floating at
+// touchdown/liftoff, and swing arcs are tracked within a smoothly-ramped 3 cm slack (no IK
+// over-extension kinks). `seam_phase=duty` puts the loop seam on the C1 liftoff instant so
+// LOOP_SEAM finite differences stay continuous across the wrap.
+// At above-default arm amplitudes the smooth-ReLU elbow bend's harmonics can trip `LOOP_SEAM_ROT`
+// — chain the forearms (and hands) with `secondary_chain` so the spring warm-up keeps the loop
+// seam C1 without damping the shoulders.
+rig = biped_rig("hero_gait", res=28, stiffness=0.55, cor=true, mode="cor")
+
+walk = rig
+  | animate(name="walk", duration=1.0, fps=30, loop=true)
+  | walk_cycle(speed=2.2, stride=1.17333, step_height=0.10, lean=0.07, bounce=0.032, arm_swing=0.84, duty=0.65, grounded=true, seam_phase=0.65)
+  | secondary_chain(bones=["forearm_L", "forearm_R"], halflife=0.05)
+
+run = rig
+  | animate(name="run", duration=0.7, fps=30, loop=true)
+  | run_cycle(speed=5.0, stride=2.16667, arm_swing=1.30, lean=0.16, bounce=0.05, duty=0.3, grounded=true)
+  | secondary_chain(bones=["forearm_L", "forearm_R"], halflife=0.05)
+
+pack = pack_clips([walk, run])
+  | lint(swept_collision=false, foot_slide=true, skin_collapse=true)

@@ -1,12 +1,51 @@
 //! Physics-Clean `foot_lock` Analytic 2-Bone IK Pass & C2 Zero-Phase Jerk/Seam Motion Polish
 //! for both 3D (`Clip`) and 2D (`Clip2D`).
 
-use bonedry_core::{Clip, Clip2D, Quat, Rig2D, RigGraph, Vec2, Vec3};
+use bonedry_core::{Clip, Clip2D, LinkId, Quat, Rig2D, RigGraph, Vec2, Vec3};
 
 #[inline]
 fn smoothstep5(t: f64) -> f64 {
     let x = t.clamp(0.0, 1.0);
     x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+/// Name -> [`LinkId`] lookup shared by the 3D ([`RigGraph`]) and 2D ([`Rig2D`])
+/// rig types, so the case-insensitive resolver below is written once.
+trait LinkLookup {
+    /// Exact-name lookup (`RigGraph::link_id` / `Rig2D::link_id`).
+    fn link_id_exact(&self, name: &str) -> Option<LinkId>;
+    /// Iterate `(bone name, link id)` pairs in link order.
+    fn iter_link_names(&self) -> impl Iterator<Item = (&str, LinkId)>;
+}
+
+impl LinkLookup for RigGraph {
+    fn link_id_exact(&self, name: &str) -> Option<LinkId> {
+        self.link_id(name)
+    }
+    fn iter_link_names(&self) -> impl Iterator<Item = (&str, LinkId)> {
+        self.links.iter().map(|l| (l.name.as_str(), l.id))
+    }
+}
+
+impl LinkLookup for Rig2D {
+    fn link_id_exact(&self, name: &str) -> Option<LinkId> {
+        self.link_id(name)
+    }
+    fn iter_link_names(&self) -> impl Iterator<Item = (&str, LinkId)> {
+        self.links.iter().map(|l| (l.name.as_str(), l.id))
+    }
+}
+
+/// Resolve a bone by name with backwards-compatible case-insensitive fallback:
+/// exact match first (canonical rigs like `thigh_L`), then ASCII case-insensitive
+/// (lowercase rigs like `thigh_l`). Keeps the historical behavior for exact rigs.
+fn link_id_ci(rig: &impl LinkLookup, name: &str) -> Option<LinkId> {
+    if let Some(id) = rig.link_id_exact(name) {
+        return Some(id);
+    }
+    rig.iter_link_names()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, id)| id)
 }
 
 /// Pin 3D stance feet (`foot_L`/`foot_R`) to exact world ground contacts via analytic 2-bone leg IK
@@ -24,7 +63,7 @@ pub fn apply_foot_lock_3d(rig: &RigGraph, clip: &mut Clip, stance_thresh_m: f64)
 
     for &(th_n, sh_n, ft_n) in pairs {
         let (Some(th_id), Some(sh_id), Some(ft_id)) =
-            (rig.link_id(th_n), rig.link_id(sh_n), rig.link_id(ft_n))
+            (link_id_ci(rig, th_n), link_id_ci(rig, sh_n), link_id_ci(rig, ft_n))
         else {
             continue;
         };
@@ -125,9 +164,11 @@ pub fn apply_foot_lock_2d(rig: &Rig2D, clip: &mut Clip2D, stance_thresh_m: f64) 
         ("thigh_R", "shin_R", "foot_R"),
     ];
     for &(th_n, sh_n, ft_n) in pairs {
-        let (Some(th_id), Some(sh_id), Some(ft_id)) =
-            (rig.link_id(th_n), rig.link_id(sh_n), rig.link_id(ft_n))
-        else {
+        let (Some(th_id), Some(sh_id), Some(ft_id)) = (
+            link_id_ci(rig, th_n),
+            link_id_ci(rig, sh_n),
+            link_id_ci(rig, ft_n),
+        ) else {
             continue;
         };
         let (Some(th_ti), Some(sh_ti), Some(ft_ti)) = (

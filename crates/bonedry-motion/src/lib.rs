@@ -39,7 +39,8 @@ pub use facial::{
 pub use gamedev::{
     apply_additive_layer_3d, apply_look_at_3d, apply_root_motion_3d, apply_two_hand_grip_3d,
     generate_hit_react_3d, generate_idle_breathe_3d, generate_run_cycle_3d,
-    generate_swing_attack_3d, mirror_clip_3d,
+    generate_run_cycle_3d_full, generate_run_cycle_3d_opts, generate_swing_attack_3d,
+    generate_swing_attack_3d_opts, mirror_clip_3d,
 };
 pub use mocap::{clean_mocap_3d, CleanMocapConfig};
 pub use polish::{

@@ -27,6 +27,38 @@ pub struct StrideWheelConfig {
     pub arm_swing_rad: f64,
     /// Optional Rain World one-way secondary spring halflife for `tail`-tagged chains.
     pub secondary_halflife: f64,
+    /// Duty factor: fraction of the cycle a foot spends in stance (default 0.5).
+    /// Real walking is ~0.6-0.65, running ~0.25-0.35.
+    #[serde(default = "default_duty")]
+    pub duty: f64,
+    /// Lateral pelvis sway amplitude in meters (default 0.018, the historical hardcode).
+    #[serde(default = "default_sway")]
+    pub sway_m: f64,
+    /// Grounded stance: clamp the pelvis height so every stance ankle target stays
+    /// within leg reach — planted feet touch the ground for the whole stance phase
+    /// (no IK over-extension float at touchdown/liftoff). Default false keeps the
+    /// historical unclamped pelvis bounce.
+    #[serde(default)]
+    pub grounded_stance: bool,
+    /// Loop-seam phase for the left leg as a fraction of the cycle (default 0.25,
+    /// the historical hardcode). The right leg is always half a cycle opposite.
+    /// Placing the seam at a liftoff/touchdown instant (e.g. `seam_phase = duty`)
+    /// aligns the loop seam with the C1-continuous design point so per-frame
+    /// finite differences stay continuous across the wrap.
+    #[serde(default = "default_seam_phase")]
+    pub seam_phase: f64,
+}
+
+fn default_seam_phase() -> f64 {
+    0.25
+}
+
+fn default_duty() -> f64 {
+    0.5
+}
+
+fn default_sway() -> f64 {
+    0.018
 }
 
 impl Default for StrideWheelConfig {
@@ -39,6 +71,10 @@ impl Default for StrideWheelConfig {
             bounce_m: 0.032,
             arm_swing_rad: 0.42,
             secondary_halflife: 0.09,
+            duty: 0.5,
+            sway_m: 0.018,
+            grounded_stance: false,
+            seam_phase: 0.25,
         }
     }
 }
@@ -67,8 +103,10 @@ fn align_bone_rot(rest_rot: Quat, rest_dir_world: Vec3, new_dir_world: Vec3) -> 
 /// Overgrowth-style surveyor-wheel stride-synced locomotion generator driven by Spore semantic bone
 /// tags (`pelvis`, `spine`, `chest`, `head`, `leg_L`/`leg_R`, `foot_L`/`foot_R`, `arm_L`/`arm_R`, `tail`).
 ///
-/// During stance phase (`u in [0, 0.5]`), every planted foot translates backward at **exact `-speed_mps`**
-/// relative to the character frame — guaranteeing **zero travel-cancelled foot sliding** at any velocity!
+/// During stance phase (`u in [0, duty]`, default duty 0.5), every planted foot translates backward
+/// at **exact `-speed_mps`** relative to the character frame — guaranteeing **zero travel-cancelled
+/// foot sliding** at any velocity! With `grounded_stance = true` the pelvis height is additionally
+/// clamped so stance ankle targets stay within leg reach (planted soles never float).
 pub fn generate_walk_cycle(
     rig: &RigGraph,
     name: impl Into<String>,
@@ -77,6 +115,8 @@ pub fn generate_walk_cycle(
 ) -> Clip {
     let speed = cfg.speed_mps.max(0.1);
     let stride = cfg.stride_length_m.max(0.2);
+    // Duty factor: stance fraction of the cycle (0.5 = historical default).
+    let duty = cfg.duty.clamp(0.1, 0.9);
     // Surveyor-wheel exact cycle period: T = stride_length / speed
     let duration = stride / speed;
     let mut clip = Clip::new(name, duration, fps, true);
@@ -115,50 +155,144 @@ pub fn generate_walk_cycle(
         .map(|l| rig.bone_segment_world(l.id))
         .collect();
 
-    // Precompute stance distance = 0.5 * stride (duty factor beta = 0.5)
-    let stance_dist = 0.5 * stride;
-    let stance_dur = 0.5 * duration;
-    let swing_dur = 0.5 * duration;
+    // Precompute stance distance = duty * stride (duty factor beta)
+    let stance_dist = duty * stride;
+    let stance_dur = duty * duration;
+    let swing_dur = (1.0 - duty) * duration;
     // Derivative wrt normalized swing phase `s in [0, 1]` at liftoff & touchdown: dx/ds = -speed * swing_dur
     let end_slope = -speed * swing_dur;
 
     let foot_target = |rest_ankle: Vec3, phase_u: f64| -> Vec3 {
         let u = phase_u.rem_euclid(1.0);
-        if u < 0.5 {
+        if u < duty {
             // Stance phase: constant ground Z, exact constant backward velocity `-speed`
-            let s = u / 0.5;
+            let s = u / duty;
             let x = rest_ankle.x + 0.5 * stance_dist - speed * (stance_dur * s);
             Vec3::new(x, rest_ankle.y, rest_ankle.z)
         } else {
-            // Swing phase: C^2 quintic Hermite horizontal arc + smooth low-harmonic sin^2 lift
-            let s = (u - 0.5) / 0.5;
+            // Swing phase: C^2 quintic Hermite horizontal arc + smooth low-harmonic sin^2 lift.
+            // The Hermite's matching backward end slopes (`-speed`, for C1 stance hand-off)
+            // make the arc overshoot past the touchdown mark by ~8% of the stride per unit
+            // slope/span ratio — negligible for slow walks, but at run speeds the foot
+            // hooks ~16 cm forward and then snaps back, and the grounded pelvis clamp
+            // would chase that unreachable hook target into a deep dip. Blend the arc
+            // toward plain linear mid-swing (weight 0.5*sin^2, zero at both ends, so the
+            // C1 endpoint positions AND slopes are preserved) to bound the overshoot.
+            let s = (u - duty) / (1.0 - duty);
             let x0 = rest_ankle.x - 0.5 * stance_dist;
             let x1 = rest_ankle.x + 0.5 * stance_dist;
-            let x = quintic_hermite(x0, end_slope, x1, end_slope, s);
+            let hermite_x = quintic_hermite(x0, end_slope, x1, end_slope, s);
+            let blend = 0.5 * (PI * s).sin().powi(2);
+            let x = (1.0 - blend) * hermite_x + blend * (x0 + (x1 - x0) * s);
             let lift = cfg.step_height_m * (PI * s).sin().powi(2);
             Vec3::new(x, rest_ankle.y, rest_ankle.z + lift)
         }
     };
 
     let pelvis_rest = rig.links[pelvis_id.0].rest_world;
+    let sway_amp = cfg.sway_m;
+    let seam_phase = cfg.seam_phase.rem_euclid(1.0);
+
+    // Per-leg groups (phase offsets included) and the constant rest data needed
+    // by the grounded pelvis clamp below: rest hip head/ankle-tail anchors and
+    // bone lengths. All of it is frame-invariant, so it is hoisted out of the
+    // per-frame loop (only the phase `u` moves).
+    let leg_groups: [(&[LinkId], Option<LinkId>, f64); 2] = [
+        (&leg_l, foot_l, seam_phase),
+        (&leg_r, foot_r, seam_phase + 0.5),
+    ];
+    let clamp_legs: Vec<(f64, Vec3, Vec3, f64, f64)> = leg_groups
+        .iter()
+        .filter_map(|&(leg_bones, _foot_opt, phase_off)| {
+            if leg_bones.len() < 2 {
+                return None;
+            }
+            let thigh = leg_bones[0];
+            let shin = leg_bones[1];
+            let (h0_rest, _h1_rest) = rest_segs[thigh.0];
+            let (_s0_rest, s1_rest) = rest_segs[shin.0];
+            let l1 = (rest_segs[thigh.0].1 - rest_segs[thigh.0].0).length();
+            let l2 = (s1_rest - _s0_rest).length();
+            Some((phase_off, h0_rest, s1_rest, l1, l2))
+        })
+        .collect();
+    // Safety floor for the clamp: never sink the pelvis below a deep-crouch
+    // limit (35% leg compression) even for absurdly long strides.
+    let clamp_floor = clamp_legs
+        .iter()
+        .map(|&(_, _, s1_rest, l1, l2)| s1_rest.z + 0.35 * (l1 + l2))
+        .fold(f64::INFINITY, f64::min);
 
     for &t in &clip.times {
         let u = (t / duration).clamp(0.0, 1.0);
         let mut poses: Vec<Transform> = rig.links.iter().map(|l| l.rest_world).collect();
 
-        // 1. Pelvis bounce (double frequency, lowest at mid-stance / double-support) + forward lean + hip sway
+        // 1. Pelvis bounce (double frequency) + forward lean + hip sway
         let bounce = -cfg.bounce_m * (4.0 * PI * u).cos();
-        let sway_y = 0.018 * (2.0 * PI * u).sin();
+        // Historical sway: sin(2*pi*u), peaking at double-support. In grounded mode
+        // the sway is re-phased to peak at MID-STANCE (the pelvis shifts over the
+        // planted leg instead of away from it), which keeps the stance-leg reach
+        // horizontally short and the contact crouch shallow.
+        let sway_y = if cfg.grounded_stance {
+            let u_peak = duty * 0.5 - seam_phase; // mid-stance of the left leg
+            sway_amp * (2.0 * PI * (u - u_peak)).cos()
+        } else {
+            sway_amp * (2.0 * PI * u).sin()
+        };
         let yaw_pelvis = 0.06 * (2.0 * PI * u).cos();
         let pitch_lean = cfg.lean_gain * speed.min(2.5);
         let q_pelvis_delta = Quat::from_axis_angle(Vec3::Z, yaw_pelvis)
             .mul(Quat::from_axis_angle(Vec3::Y, pitch_lean))
             .normalize();
-        let pelvis_tf = Transform {
+        let mut pelvis_tf = Transform {
             pos: pelvis_rest.pos + Vec3::new(0.0, sway_y, bounce),
             rot: q_pelvis_delta.mul(pelvis_rest.rot).normalize(),
             scale: pelvis_rest.scale,
         };
+
+        // 1b. Grounded stance: clamp the pelvis height so every stance ankle target
+        // stays within leg reach (planted soles touch the ground for the whole stance
+        // phase instead of over-extending/float at touchdown & liftoff). Swing legs
+        // constrain the pelvis too, with a slack that ramps 0 -> SWING_SLACK -> 0 over
+        // the swing (sin^2): the IK then tracks the swing arc instead of over-extending
+        // near liftoff/touchdown, which keeps the loop-seam velocity continuous and
+        // softens the landing. Two iterations let the small rotational contribution of
+        // the pelvis settle.
+        if cfg.grounded_stance {
+            const SWING_SLACK: f64 = 0.03;
+            for _ in 0..2 {
+                let pelvis_delta_tf = pelvis_tf.compose(&pelvis_rest.inverse_rigid());
+                let mut excess = 0.0_f64;
+                for &(phase_off, h0_rest, s1_rest, l1, l2) in clamp_legs.iter() {
+                    let u_leg = (u + phase_off).rem_euclid(1.0);
+                    let hip = pelvis_delta_tf.transform_point(h0_rest);
+                    let ankle = foot_target(s1_rest, u + phase_off);
+                    let reach = (l1 + l2) * 0.996;
+                    let dx = hip.x - ankle.x;
+                    let dy = hip.y - ankle.y;
+                    let dz = hip.z - ankle.z;
+                    let horiz_sq = dx * dx + dy * dy;
+                    let max_dz = if horiz_sq >= reach * reach {
+                        0.0
+                    } else {
+                        (reach * reach - horiz_sq).sqrt()
+                    };
+                    // Stance: exact reach. Swing: allow a smoothly-ramped slack.
+                    let slack = if u_leg >= duty {
+                        let s = ((u_leg - duty) / (1.0 - duty)).clamp(0.0, 1.0);
+                        SWING_SLACK * (PI * s).sin().powi(2)
+                    } else {
+                        0.0
+                    };
+                    excess = excess.max(dz - (max_dz + slack));
+                }
+                if excess <= 1e-6 {
+                    break;
+                }
+                pelvis_tf.pos.z -= excess.min((pelvis_tf.pos.z - clamp_floor).max(0.0));
+            }
+        }
+
         poses[pelvis_id.0] = pelvis_tf;
         let pelvis_delta_tf = pelvis_tf.compose(&pelvis_rest.inverse_rigid());
 
@@ -175,11 +309,8 @@ pub fn generate_walk_cycle(
         }
 
         // 3. Solve each 2-bone leg (`thigh`, `shin`) + `foot` with exact Analytic 2-Bone IK
-        // Shift phase by +0.25 so u=0 / u=1 seam lies cleanly at mid-stance / mid-swing (zero discontinuity!).
-        let leg_groups: [(&[LinkId], Option<LinkId>, f64); 2] = [
-            (&leg_l, foot_l, 0.25),
-            (&leg_r, foot_r, 0.75),
-        ];
+        // Phase offsets (`seam_phase`, + half a cycle for the right leg) put the loop seam
+        // cleanly at mid-stance / mid-swing (zero discontinuity!).
         for (leg_bones, foot_opt, phase_off) in leg_groups {
             if leg_bones.len() >= 2 {
                 let thigh = leg_bones[0];
@@ -210,10 +341,10 @@ pub fn generate_walk_cycle(
                 if let Some(fid) = foot_opt {
                     let u_leg = (u + phase_off).rem_euclid(1.0);
                     // Flat during stance (0 deg pitch), C^1-smooth toe-off/heel-strike during swing
-                    let foot_pitch = if u_leg < 0.5 {
+                    let foot_pitch = if u_leg < duty {
                         0.0
                     } else {
-                        let s = (u_leg - 0.5) / 0.5;
+                        let s = (u_leg - duty) / (1.0 - duty);
                         let env = (PI * s).sin().powi(2);
                         0.16 * env * (2.0 * PI * s).sin()
                     };
@@ -221,7 +352,11 @@ pub fn generate_walk_cycle(
                     let f_rot = Quat::from_axis_angle(Vec3::Y, foot_pitch)
                         .mul(f_rest.rot)
                         .normalize();
-                    poses[fid.0] = Transform::from_pos_rot(ik.end, f_rot);
+                    // Keep the foot bone at its rest offset from the ankle joint
+                    // (shin tail): with a bare ankle target the foot bone rides
+                    // `foot_offset` above its rest height and the sole lifts off.
+                    let foot_offset = f_rest.pos - s1_rest;
+                    poses[fid.0] = Transform::from_pos_rot(ik.end + foot_offset, f_rot);
                 }
             }
         }

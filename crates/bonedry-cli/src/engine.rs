@@ -2336,14 +2336,50 @@ impl BoneDryEngine {
                     .map(|v| v.as_f64())
                     .transpose()?
                     .unwrap_or(0.09);
+                // Counter-swing amplitude of the upper arms (rad). Default keeps
+                // the historical 0.42 hardcode; raise it for livelier gaits.
+                let arm_swing = get_kw(&call.args, "arm_swing")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.42);
+                // Duty factor: stance fraction of the cycle (0.5 historical default;
+                // ~0.6-0.65 for a human-like walk, ~0.3 for a run).
+                let duty = get_kw(&call.args, "duty")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.5);
+                // Lateral pelvis sway amplitude (m). Explicit values are in script
+                // units (scaled); the default keeps the historical 0.018 hardcode
+                // UNSCALED, so `units("cm")` gaits are unchanged.
+                let sway = get_kw(&call.args, "sway")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .map(|v| v * sc)
+                    .unwrap_or(0.018);
+                // Grounded stance: clamp the pelvis so stance feet never float.
+                let grounded = get_kw(&call.args, "grounded")
+                    .map(|v| v.as_bool())
+                    .transpose()?
+                    .unwrap_or(false);
+                // Loop-seam phase of the left leg (0.25 historical default). Setting
+                // it to `duty` (liftoff) or 0 (touchdown) puts the wrap on the C1
+                // design point so LOOP_SEAM finite differences stay continuous.
+                let seam_phase = get_kw(&call.args, "seam_phase")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(0.25);
                 let cfg = StrideWheelConfig {
                     stride_length_m: stride,
                     speed_mps: speed,
                     step_height_m: step_height,
                     lean_gain: lean,
                     bounce_m: bounce,
-                    arm_swing_rad: 0.42,
+                    arm_swing_rad: arm_swing,
                     secondary_halflife: sec_hl,
+                    duty,
+                    sway_m: sway,
+                    grounded_stance: grounded,
+                    seam_phase,
                 };
                 let clip = generate_walk_cycle(&rig, name.clone(), fps, &cfg);
                 let duration = clip.duration;

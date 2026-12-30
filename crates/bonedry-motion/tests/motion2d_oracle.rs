@@ -1,10 +1,82 @@
 use bonedry_bind::build_biped_2d;
-use bonedry_core::{Rig2D, Vec2};
+use bonedry_core::{Clip2D, LinkTrack2D, Rig2D, Vec2};
 use bonedry_motion::{
-    apply_squash_stretch_2d, generate_jump_cycle_2d, generate_walk_cycle_2d,
-    rollout_rig2d_policy, spring_decay_vec2, transition_inertial_quintic_2d, PolicyLayer,
-    PolicyMetadata, PolicyMlp, RigRl2DEnv, RigRl2DSpec, WalkCycle2DConfig,
+    apply_foot_lock_2d, apply_squash_stretch_2d, generate_idle_breathe_2d,
+    generate_jump_cycle_2d, generate_walk_cycle_2d, rollout_rig2d_policy, spring_decay_vec2,
+    transition_inertial_quintic_2d, PolicyLayer, PolicyMetadata, PolicyMlp, RigRl2DEnv,
+    RigRl2DSpec, WalkCycle2DConfig,
 };
+
+#[test]
+fn apply_foot_lock_2d_bites_on_lowercase_rig() {
+    // Pre-patch, `apply_foot_lock_2d` looked up `thigh_L`/`shin_L`/`foot_L` with
+    // exact case-sensitive names: on a lowercase rig (`thigh_l`) the pass was a
+    // silent no-op (thigh angle tracks frozen at rest, delta == 0). The
+    // case-insensitive fallback must make the lock re-solve the legs.
+    let mut rig = build_biped_2d("lower_2d", "side");
+    for l in &mut rig.links {
+        match l.name.as_str() {
+            "thigh_L" => l.name = "thigh_l".into(),
+            "shin_L" => l.name = "shin_l".into(),
+            "foot_L" => l.name = "foot_l".into(),
+            "thigh_R" => l.name = "thigh_r".into(),
+            "shin_R" => l.name = "shin_r".into(),
+            "foot_R" => l.name = "foot_r".into(),
+            _ => {}
+        }
+    }
+    let th_l_id = rig.links.iter().find(|l| l.name == "thigh_l").unwrap().id;
+    let sh_l_id = rig.links.iter().find(|l| l.name == "shin_l").unwrap().id;
+    let th_l_rest_ang = rig.links[th_l_id.0].rest_world.rot.angle();
+    let sh_l_rest_pos = rig.links[sh_l_id.0].rest_world.pos;
+
+    // Hand-built clip: pelvis + thighs bob up 1.2 cm (hips follow rigidly), feet
+    // frozen at rest -> the lock must bend the knees to re-ground the feet.
+    let mut clip = Clip2D::new("idle_lower_2d", 1.0, 30.0, true);
+    let nf = clip.num_frames();
+    let bob = |fi: usize| 0.012 * (std::f64::consts::PI * fi as f64 / (nf - 1) as f64).sin();
+    clip.link_tracks = rig
+        .links
+        .iter()
+        .map(|l| LinkTrack2D {
+            link_id: l.id,
+            link_name: l.name.clone(),
+            positions: vec![l.rest_world.pos; nf],
+            angles: vec![l.rest_world.rot.angle(); nf],
+            scales: vec![Vec2::ONE; nf],
+            shears: vec![Vec2::ZERO; nf],
+        })
+        .collect();
+    let bobbed: Vec<(usize, f64)> = rig
+        .links
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| matches!(l.name.as_str(), "pelvis" | "thigh_l" | "thigh_r"))
+        .map(|(i, l)| (i, l.rest_world.pos.y))
+        .collect();
+    for fi in 0..nf {
+        let b = bob(fi);
+        for (i, rest_y) in &bobbed {
+            clip.link_tracks[*i].positions[fi].y = rest_y + b;
+        }
+    }
+    apply_foot_lock_2d(&rig, &mut clip, 0.12);
+
+    let tr_th = &clip.link_tracks[th_l_id.0];
+    let tr_sh = &clip.link_tracks[sh_l_id.0];
+    let max_ang = tr_th.angles.iter().map(|a| (a - th_l_rest_ang).abs()).fold(0.0_f64, f64::max);
+    let max_pos = tr_sh.positions.iter().map(|p| (*p - sh_l_rest_pos).length()).fold(0.0_f64, f64::max);
+    assert!(max_ang > 1e-3, "foot lock no-op on lowercase rig: thigh_l angle delta {max_ang:.6} rad");
+    assert!(max_pos > 1e-3, "foot lock no-op on lowercase rig: shin_l pos delta {max_pos:.6} m");
+
+    // Integration: `idle_breathe` (which chains foot lock internally) must
+    // likewise keep the legs IK'd on the lowercase rig instead of leaving them at
+    // rest while the torso breathes.
+    let idle = generate_idle_breathe_2d(&rig, "idle_lower_2d_int", 2.0, 30.0, 1.0);
+    let tr_idle = idle.link_tracks.iter().find(|t| t.link_id == th_l_id).unwrap();
+    let max_idle = tr_idle.angles.iter().map(|a| (a - th_l_rest_ang).abs()).fold(0.0_f64, f64::max);
+    assert!(max_idle > 5e-4, "idle breathe leg IK missing on lowercase rig: {max_idle:.6} rad");
+}
 
 #[test]
 fn holden_2d_spring_semigroup_invariance() {

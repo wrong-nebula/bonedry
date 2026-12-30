@@ -185,9 +185,9 @@ Syntax: `name = expr | op | op` (multi-line `|`, math `+ - * / sin cos sqrt abs 
 Topics: `bonedry spec --2d | --gamedev | --robotics | --full | --gbnf`
 
 Pipeline:
-  asm  = load("-")                          // or load("a.glb"), assembly(), assembly_2d(), load_svg("a.svg")
+  asm = load("-") // or load("a.glb"), assembly(), assembly_2d(), load_svg("a.svg")
   rig  = asm | rig_from_parts(root="base", name="r") | joint(...) | ...
-  clip = rig | animate(name="c", duration=2.0, fps=30, loop=true) | actuate(...) | lint(...)
+  clip = rig | animate(...) | actuate(...) | lint(...)
 
 Sources & Presets:
   units("m"|"mm"|"px", ppu=100) | load("a.glb") | load("-")
@@ -200,7 +200,7 @@ Sources & Presets:
 Rigging & Constraints (world coords):
   rig_from_parts(root="base", name="r", density=2700) | auto_inertia(density=2700)
   skeleton("r") | bone("n", parent="p", head=(x,y,z), tail=(x,y,z), tag="leg_L")
-  bind_skin(mesh="p", res=48, mode="cor"|"dqs"|"lbs") | bake_twist_bones(limb="forearm_L", count=2) | refine_skin(gate=true)
+  bind_skin(mesh="p", res=48, mode="cor"|"dqs"|"lbs") | bake_twist_bones(limb, count) | refine_skin(gate=true)
   joint("j", parent="a", child="b", type="hinge"|"slider"|"ball"|"fixed", anchor=(x,y,z), axis=(0,0,1), range=(lo,hi))
   loop_connect("c", a="l1", b="l2", at=(x,y,z)) | piston("p", base="a", base_anchor=..., target="b", target_anchor=..., stroke=(lo,hi))
   gear_couple("g", master="j1", slave="j2", ratio=-2.0) | tendon("t", via=[("l",(x,y,z)),...]) | contact_exclude("a","b")
@@ -209,8 +209,8 @@ Motion & Lint:
   animate(name="c", duration=2.0, fps=30, loop=true)
   actuate("j", from=0, to=90, ease="cubic"|"linear"|"smoothstep", cyclic=true, continuous=false)
   ik_track("link", tip=(x,y,z), path=[(x,y,z),...], solver="sdls"|"2bone"|"fabrik", avoid_collisions=false)
-  walk_cycle(stride=0.9, speed=1.2) | wind_sway(dir=(1,0,0), speed=6.0) | secondary_chain(bones=[...], halflife=0.08)
-  transition(a, b, duration=0.25) | explode(factor=1.8) | turntable(turns=1) | smooth(halflife=0.06)
+  walk_cycle(stride, speed, step_height, lean, bounce, arm_swing*, secondary_halflife*, duty*=0.5, sway*=0.018, grounded*=false, seam_phase*=0.25) (* = 3D only) | wind_sway(dir, speed) | secondary_chain(bones, halflife)
+  transition(a, b, duration=0.25) | explode(factor=1.8) | turntable(turns) | smooth(halflife)
   avoid_collisions(margin=0.004, swept=true) | lint(swept_collision=true, ldlj=true, foot_slide=true, skin_collapse=true)
 
 Exports (`--out` or `export(rig, clip, out=[...])`):
@@ -255,7 +255,7 @@ Sockets, Weapons & Cloth:
   cloth_sim(wind=(wx,wy,wz), gust=0.5, substeps=8, iterations=6, collide_body=true)
 
 Combat, Layering, Traversal & Cleanliness:
-  idle_breathe(amp=1.0) | run_cycle(speed=3.2, stride=1.25) | swing_attack(arm="right"|"left", damage=30, radius=0.24)
+  idle_breathe(amp=1.0) | run_cycle(speed=3.2, stride=1.25, arm_swing*=0.78, lean*=0.14, bounce*=0.055, duty*=0.5, sway*=0.018, grounded*=false, seam_phase*=0.25) | swing_attack(arm="right"|"left", damage=25, radius=0.24, lunge*=1.0) (* = 3D only)
   hit_react(dir=(-1,0,0), strength=1.0) | mirror_clip(name="...") | additive_layer(overlay, mask=["spine","chest","head","upper_arm_R","forearm_R"], weight=1.0)
   two_hand_grip(arm="left") | look_at(target=(x,y,z), weight=1.0) | foot_lock(thresh=0.05) | polish_motion(passes=4)
   jump_arc(height=0.65, forward=0.6) | dodge_roll(dir=(1,0,0), distance=1.35) | crouch_walk(speed=0.9) | strafe_pack(eight_way=false)
