@@ -444,3 +444,53 @@ fn gamedev_foot_lock_custom_equip_ragdoll_death_pair_scene_and_facial() {
     assert!(slots.contains_key("a_slot_eyes"), "expected blink slot swap in 2D pair_scene");
     assert!(slots.contains_key("a_slot_mouth"), "expected lip_sync mouth viseme slot swap in 2D pair_scene");
 }
+
+#[test]
+fn load_anim_accepts_explicit_sample_rate() {
+    let mut source = BoneDryEngine::new();
+    source.memory_only = true;
+    source
+        .eval_script(
+            r#"
+asm = assembly() | part_box("box", size=(0.1,0.1,0.1), at=(0,0,0))
+rig = asm | rig_from_parts(root="box", name="box")
+clip = rig | animate(name="spin", duration=1.0, fps=60, loop=false) | turntable(turns=1)
+"#,
+            false,
+            &[PathBuf::from("spin.glb")],
+            None,
+        )
+        .expect("export 60 Hz source clip");
+    let glb = source.take_captured_outputs().remove(0).bytes;
+    let mut default_glb = None;
+    for (arg, expected) in [("", 31), (", fps=30", 31), (", fps=60", 61)] {
+        let mut dst = BoneDryEngine::new();
+        dst.memory_only = true;
+        dst.mount_file("spin.glb", glb.clone());
+        let script = format!("clip = load_anim(\"spin.glb\"{arg})");
+        let out = dst
+            .eval_script(&script, false, &[PathBuf::from("out.glb")], None)
+            .expect("import with chosen rate");
+        assert_eq!(out.clip_frames, Some(expected));
+        let bytes = dst.take_captured_outputs().remove(0).bytes;
+        if arg.is_empty() {
+            default_glb = Some(bytes.clone());
+        } else if expected == 31 {
+            assert_eq!(default_glb.as_deref(), Some(bytes.as_slice()));
+        }
+        let doc = parse_glb_json(&bytes);
+        let sampler = &doc["animations"][0]["samplers"][0];
+        let time = &doc["accessors"][sampler["input"].as_u64().unwrap() as usize];
+        assert_eq!(time["count"].as_u64(), Some(expected as u64));
+        assert_eq!(time["max"][0].as_f64(), Some(1.0));
+    }
+
+    for rate in ["0", "241"] {
+        let mut dst = BoneDryEngine::new();
+        dst.memory_only = true;
+        dst.mount_file("spin.glb", glb.clone());
+        let script = format!("clip = load_anim(\"spin.glb\", fps={rate})");
+        let err = dst.eval_script(&script, false, &[], None).err().unwrap();
+        assert!(err.contains("fps"), "{err}");
+    }
+}

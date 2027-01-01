@@ -577,9 +577,27 @@ fn sample_quat(times: &[f64], vals: &[Quat], t: f64) -> Quat {
     vals[i].slerp(vals[i + 1], a)
 }
 
-/// Import an animated glTF 2.0 `.glb` (Mixamo, Blender, UE5, or BoneDry) into a canonical Z-up
-/// `(RigGraph, Vec<Clip>)` suitable for inspection or `retarget(...)`.
+/// Import an animated glTF 2.0 `.glb` at the historical 30 Hz sample rate.
 pub fn import_glb_animated_bytes(bytes: &[u8]) -> Result<(RigGraph, Vec<Clip>), String> {
+    import_glb_animated_bytes_with_fps(bytes, 30.0)
+}
+
+/// Import an animated glTF 2.0 `.glb` into canonical Z-up `(RigGraph, Vec<Clip>)`,
+/// sampling world-space poses at the requested rate (1..=240 Hz).
+/// This preserves higher-frequency motion for inspection or `retarget(...)`.
+pub fn import_glb_animated_bytes_with_fps(
+    bytes: &[u8],
+    fps: f64,
+) -> Result<(RigGraph, Vec<Clip>), String> {
+    if !fps.is_finite() || !(1.0..=240.0).contains(&fps) {
+        return Err("GLB animation fps must be finite and within 1..=240".into());
+    }
+    // All clips are retained together. Bound the aggregate number of
+    // sampled link poses before allocating their position/rotation/scale
+    // tracks (about 80 bytes per pose), including one per frame for an
+    // empty rig. This also prevents overflow on malicious file durations.
+    const MAX_SAMPLED_POSES: usize = 1_000_000;
+    let mut sampled_poses = 0usize;
     if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
         return Err("invalid GLB header".into());
     }
@@ -746,8 +764,20 @@ pub fn import_glb_animated_bytes(bytes: &[u8]) -> Result<(RigGraph, Vec<Clip>), 
             if parsed.is_empty() {
                 continue;
             }
-            let dur = max_t.max(1.0 / 30.0);
-            let mut clip = Clip::new(cname, dur, 30.0, false);
+            let dur = max_t.max(1.0 / fps);
+            // Match Clip::new's endpoint-inclusive frame count, checking
+            // it in floating point before conversion to usize.
+            let frame_count = (dur * fps).round().max(2.0) + 1.0;
+            if !frame_count.is_finite() || frame_count > MAX_SAMPLED_POSES as f64 {
+                return Err("GLB animation exceeds sampled pose budget".into());
+            }
+            let next_poses = (frame_count as usize)
+                .checked_mul(n.max(1))
+                .and_then(|count| sampled_poses.checked_add(count))
+                .filter(|&count| count <= MAX_SAMPLED_POSES)
+                .ok_or("GLB animation exceeds sampled pose budget")?;
+            sampled_poses = next_poses;
+            let mut clip = Clip::new(cname, dur, fps, false);
             let nf = clip.num_frames();
             let mut tracks: Vec<LinkTrack> = rig
                 .links
@@ -782,4 +812,118 @@ pub fn import_glb_animated_bytes(bytes: &[u8]) -> Result<(RigGraph, Vec<Clip>), 
         }
     }
     Ok((rig, clips))
+}
+
+#[cfg(test)]
+mod animated_tests {
+    use super::*;
+    use serde_json::json;
+
+    // A hand-built glTF fixture, independent of BoneDry's own exporter.
+    // Odd 60 Hz samples have nonzero motion; 30 Hz sampling discards them.
+    fn pulse_glb(duration: f32) -> Vec<u8> {
+        pulse_glb_with_nodes(duration, 1)
+    }
+
+    fn pulse_glb_with_nodes(duration: f32, node_count: usize) -> Vec<u8> {
+        let mut bin = Vec::new();
+        for i in 0..=60 {
+            bin.extend_from_slice(&(duration * (i as f32 / 60.0)).to_le_bytes());
+        }
+        let split = bin.len();
+        for i in 0..=60 {
+            for value in [if i % 2 == 0 { 0.0_f32 } else { 0.1 }, 0.0, 0.0] {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let value = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": (0..node_count).collect::<Vec<_>>()}],
+            "nodes": (0..node_count).map(|i| json!({"name": format!("pulse_{i}")})).collect::<Vec<_>>(),
+            "buffers": [{"byteLength": bin.len()}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": split},
+                {"buffer": 0, "byteOffset": split, "byteLength": bin.len() - split}
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 61, "type": "SCALAR", "min": [0], "max": [duration]},
+                {"bufferView": 1, "componentType": 5126, "count": 61, "type": "VEC3"}
+            ],
+            "animations": [{
+                "name": "pulse",
+                "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
+            }]
+        });
+        let mut j = serde_json::to_vec(&value).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut glb = b"glTF".to_vec();
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&((28 + j.len() + bin.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(j.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend(j);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend(bin);
+        glb
+    }
+
+    #[test]
+    fn animated_glb_explicit_rate_retains_intermediate_motion() {
+        let data = pulse_glb(1.0);
+        let (_, default) = import_glb_animated_bytes(&data).unwrap();
+        let (_, explicit_default) = import_glb_animated_bytes_with_fps(&data, 30.0).unwrap();
+        let (_, high) = import_glb_animated_bytes_with_fps(&data, 60.0).unwrap();
+        let d = &default[0];
+        let e = &explicit_default[0];
+        let h = &high[0];
+        assert_eq!(d.fps, 30.0);
+        assert_eq!(d.num_frames(), 31);
+        assert_eq!(d.times, e.times);
+        assert_eq!(d.link_tracks[0].positions, e.link_tracks[0].positions);
+        assert!(d.link_tracks[0].positions.iter().all(|p| p.x.abs() < 1e-6));
+        assert_eq!(h.fps, 60.0);
+        assert_eq!(h.num_frames(), 61);
+        assert_eq!(h.duration, d.duration);
+        assert_eq!(h.times[0], 0.0);
+        assert!((h.times[60] - 1.0).abs() < 1e-12);
+        for (i, p) in h.link_tracks[0].positions.iter().enumerate() {
+            let target = if i % 2 == 0 { 0.0 } else { 0.1 };
+            assert!((p.x - target).abs() < 1e-6, "frame {i}: {}", p.x);
+        }
+    }
+
+    #[test]
+    fn animated_glb_rejects_invalid_rates_and_oversized_sampling() {
+        let data = pulse_glb(1.0);
+        for fps in [0.0, -1.0, 0.5, 241.0, f64::NAN, f64::INFINITY] {
+            assert!(import_glb_animated_bytes_with_fps(&data, fps)
+                .err()
+                .unwrap()
+                .contains("fps"));
+        }
+        for fps in [1.0, 240.0] {
+            assert!(import_glb_animated_bytes_with_fps(&data, fps).is_ok());
+        }
+        let oversized = pulse_glb(1.0e9);
+        assert!(import_glb_animated_bytes_with_fps(&oversized, 60.0)
+            .err()
+            .unwrap()
+            .contains("sampled pose budget"));
+        assert!(import_glb_animated_bytes(&oversized)
+            .err()
+            .unwrap()
+            .contains("sampled pose budget"));
+        // Frame count alone is within the limit, but both node tracks
+        // together exceed it. A frame-only guard would allocate too much.
+        let many_poses = pulse_glb_with_nodes(10_000.0, 2);
+        assert!(import_glb_animated_bytes_with_fps(&many_poses, 60.0)
+            .err()
+            .unwrap()
+            .contains("sampled pose budget"));
+    }
 }

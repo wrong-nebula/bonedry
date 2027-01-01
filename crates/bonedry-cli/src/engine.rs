@@ -14,7 +14,7 @@ use bonedry_core::{
     TriMesh, TxStore, Vec3,
 };
 use bonedry_export::{
-    import_bvh_str, import_glb_animated_bytes, import_glb_bytes, AddonRegistry, BvhImportOptions,
+    import_bvh_str, import_glb_animated_bytes_with_fps, import_glb_bytes, AddonRegistry, BvhImportOptions,
 };
 use bonedry_lint::{lint_rig_and_clip, lint_rig_and_clip_2d, LintConfig};
 use bonedry_motion::{
@@ -1010,7 +1010,11 @@ impl BoneDryEngine {
                     .transpose()?
                     .unwrap_or(0.0) as usize;
                 let bytes = self.read_input_bytes(path_s, base_dir)?;
-                let (rig, mut clips) = import_glb_animated_bytes(&bytes)?;
+                let fps = get_kw(&call.args, "fps")
+                    .map(|v| v.as_f64())
+                    .transpose()?
+                    .unwrap_or(30.0);
+                let (rig, mut clips) = import_glb_animated_bytes_with_fps(&bytes, fps)?;
                 if clips.is_empty() {
                     return Ok(RuntimeVal::Rig(rig));
                 }
